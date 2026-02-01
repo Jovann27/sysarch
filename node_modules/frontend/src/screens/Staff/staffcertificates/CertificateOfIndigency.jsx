@@ -5,6 +5,62 @@ import qc from '../../../assets/qc.png';
 import bgp from '../../../assets/bgp.png';
 
 export default function CertificateOfIndigency({ formData = {}, onBack, onLogout }) {
+  // Ensure formData has all required fields with defaults
+  const safeFormData = {
+    // Name components
+    first_name: formData.first_name || '',
+    middle_name: formData.middle_name || '',
+    last_name: formData.last_name || '',
+    suffix: formData.suffix || '',
+    full_name: formData.full_name || '',
+    
+    // Address
+    address: formData.address || '',
+    
+    // Personal information
+    age: formData.age || '',
+    civil_status: formData.civil_status || '',
+    date_of_birth: formData.date_of_birth || '',
+    gender: formData.gender || '',
+    occupation: formData.occupation || '',
+    citizenship: formData.citizenship || '',
+    religion: formData.religion || '',
+    
+    // Certificate specific
+    certificate_type: formData.certificate_type || 'Clearance',
+    purpose: formData.purpose || 'Certificate of Indigency',
+    
+    // Boolean fields
+    pwd: formData.pwd || false,
+    tenant: formData.tenant || false,
+    living_with_relative: formData.living_with_relative || false,
+    registered_voter: formData.registered_voter || false,
+    house_owner: formData.house_owner || false,
+    kasambahay: formData.kasambahay || false,
+    
+    // Additional fields
+    business_name: formData.business_name || '',
+    business_address: formData.business_address || '',
+    business_type: formData.business_type || '',
+    business_owner: formData.business_owner || '',
+    employer_name: formData.employer_name || '',
+    employer_address: formData.employer_address || '',
+    household_head: formData.household_head || '',
+    household_members: formData.household_members || '',
+    years_residing: formData.years_residing || '',
+    educational_attainment: formData.educational_attainment || '',
+    employment_status: formData.employment_status || '',
+    
+    // Contact and identification
+    contact_no: formData.contact_no || '',
+    place_of_birth: formData.place_of_birth || '',
+    province: formData.province || 'Quezon City',
+    
+    // Metadata
+    record_id: formData.record_id || '',
+    record_type: formData.record_type || '',
+    source_system: formData.source_system || 'dashboard_selection'
+  };
   const [baseFontSize, setBaseFontSize] = useState(11);
   const [officials, setOfficials] = useState({});
 
@@ -54,7 +110,7 @@ export default function CertificateOfIndigency({ formData = {}, onBack, onLogout
         educational_attainment: formData.educational_attainment || 'High School',
         
         // Certificate specific fields
-        certificate_type: 'Clearance',
+        certificate_type: 'Certificate of Indigency',
         purpose: formData.purpose || 'Certificate of Indigency',
         
         // Boolean fields with proper defaults
@@ -70,11 +126,8 @@ export default function CertificateOfIndigency({ formData = {}, onBack, onLogout
         kasambahay: formData.is_kasambahay === 'yes' || false,
       };
 
-      // Generate PDF directly without saving to database
+      // Generate PDF using backend API directly (no validation required)
       generatePDF(transformedData);
-      
-      // Log the certificate generation (optional - if you want to track usage)
-      // You could add a simple log entry here if needed
       
     } catch (error) {
       console.error('Error generating certificate:', error);
@@ -384,7 +437,7 @@ export default function CertificateOfIndigency({ formData = {}, onBack, onLogout
           {/* ACTION BUTTONS */}
           <div className="absolute bottom-4 right-4 flex justify-end gap-3 print:hidden">
             <button onClick={onBack} className="px-4 py-2 border border-gray-400 rounded-md bg-white hover:bg-gray-50">
-              Back
+              Back to Dashboard
             </button>
             <button
               onClick={handlePrint}

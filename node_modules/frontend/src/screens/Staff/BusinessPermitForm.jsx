@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { toast } from 'react-toastify';
-import BusinessPermitCertificate from '../staffcertificates/BusinessPermitCertificate';
+import BusinessPermitCertificate from './staffcertificates/BusinessPermitCertificate';
 
 const BusinessPermitForm = ({ onBack, onLogout }) => {
   const [formData, setFormData] = useState({

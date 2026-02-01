@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { toast } from 'react-toastify';
-import BusinessPermitCertificate from "../admincertificates/BusinessPermitCertificate";
+import BusinessPermitCertificate from "./admincertificates/BusinessPermitCertificate";
 import Logo from "../../assets/kalusugan.png";
 import {
   BarChart,
@@ -24,6 +24,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
   const [stats, setStats] = useState({});
   const [monthlyStats, setMonthlyStats] = useState([]);
   const [demographics, setDemographics] = useState({});
+  const [distributionMeta, setDistributionMeta] = useState(null);
   const [timePeriod, setTimePeriod] = useState("This year");
   const [loading, setLoading] = useState(false);
 
@@ -32,6 +33,13 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
     fetchMonthlyStats();
     fetchDemographics();
   }, [timePeriod]);
+
+  // Add error handling for missing data
+  useEffect(() => {
+    if (Object.keys(stats).length === 0 && !loading) {
+      toast.warning('No statistics data available');
+    }
+  }, [stats, loading]);
 
   const fetchStats = async () => {
     if (loading) return; // Prevent multiple simultaneous calls
@@ -77,14 +85,36 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
 
   const fetchDemographics = async () => {
     try {
-      const response = await fetch('http://localhost:3001/api/demographics', {
+      const response = await fetch('http://localhost:3001/api/distribution-stats', {
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('token')}`
         }
       });
       const data = await response.json();
       if (data.success) {
-        setDemographics(data.data);
+        // Warn if distributions don't sum to total population and save meta for UI
+        if (data.meta && data.meta.valid_distributions === false) {
+          toast.warn(`Distribution totals don't match total population. Mismatches: ${JSON.stringify(data.meta.mismatches)}`);
+        }
+        setDistributionMeta(data.meta || null);
+
+        // Transform the API response to match frontend expectations and ensure numeric counts
+        const transformedData = {
+          gender: data.data.gender_distribution?.map(item => ({
+            name: item.gender,
+            count: Number(item.count) || 0
+          })) || [],
+          age: data.data.age_distribution?.map(item => ({ ...item, count: Number(item.count) || 0 })) || [],
+          religion: data.data.religion_distribution?.map(item => ({
+            name: item.religion,
+            count: Number(item.count) || 0
+          })) || [],
+          civil_status: data.data.civil_status_distribution?.map(item => ({
+            civil_status: item.civil_status,
+            count: Number(item.count) || 0
+          })) || []
+        };
+        setDemographics(transformedData);
       }
     } catch (error) {
       console.error('Error fetching demographics:', error);
@@ -110,36 +140,50 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
     { month: 'DEC', value: 0 }
   ];
 
-  const totalPopulation = stats.barangay_inhabitants?.total || 0;
-  const voterCount = stats.barangay_inhabitants?.voter_count || 0;
+  // Determine Y-axis ticks dynamically, but use 0,5,10,15,20 for small totals
+  const documentMax = documentStats.reduce((m, s) => Math.max(m, s.value || 0), 0);
+  let yTicks = [];
+  if (documentMax <= 20) {
+    yTicks = [0,5,10,15,20];
+  } else {
+    const step = Math.ceil(documentMax / 4);
+    yTicks = [0, step, step * 2, step * 3, Math.ceil(documentMax)];
+  }
+
+  const totalPopulation = stats.resident_details?.total || 0;
+  const voterCount = stats.resident_details?.voter_count || 0;
   const nonVoterCount = totalPopulation - voterCount;
 
+  // Use employment data from API response (ensure sum to 100)
+  const employedPercent = Number(stats.employment_rate?.employment_percentage) || 0;
+  const unemployedPercent = 100 - employedPercent;
   const employmentData = [
-    { name: 'Employed', value: Math.round(((stats.personal_details?.total || 0) + (stats.kasambahay?.total || 0)) / Math.max((stats.personal_details?.total || 0) + (stats.kasambahay?.total || 0) + (stats.barangay_inhabitants?.total || 0), 1) * 100) },
-    { name: 'Unemployed', value: Math.round((stats.barangay_inhabitants?.total || 0) / Math.max((stats.personal_details?.total || 0) + (stats.kasambahay?.total || 0) + (stats.barangay_inhabitants?.total || 0), 1) * 100) }
+    { name: 'Employed', value: employedPercent },
+    { name: 'Unemployed', value: unemployedPercent }
   ];
 
+  // Calculate PWD data from barangay inhabitants stats
   const pwdData = [
-    { name: 'PWD Residents', value: Math.round((stats.personal_details?.pwd_count || 0) / Math.max(stats.barangay_inhabitants?.total || 1, 1) * 100) },
-    { name: 'Non-PWD', value: Math.round(((stats.barangay_inhabitants?.total || 0) - (stats.personal_details?.pwd_count || 0)) / Math.max(stats.barangay_inhabitants?.total || 1, 1) * 100) }
+    { name: 'PWD Residents', value: Math.round((stats.barangay_inhabitants?.pwd_count || 0) / Math.max(stats.barangay_inhabitants?.total || 1, 1) * 100) },
+    { name: 'Non-PWD', value: Math.round(((stats.barangay_inhabitants?.total || 0) - (stats.barangay_inhabitants?.pwd_count || 0)) / Math.max(stats.barangay_inhabitants?.total || 1, 1) * 100) }
   ];
 
-  // Prepare sectoral groups data from actual database stats
+  // Prepare sectoral groups data using residents table counts only
   const sectoralGroupsData = [
     {
       group_name: 'Kasambahay Workers',
       description: 'Domestic workers registered in the barangay',
-      count: stats.kasambahay?.total || 0
+      count: stats.barangay_inhabitants?.kasambahay_count || 0
     },
     {
       group_name: 'Senior Citizens',
       description: 'Residents aged 60 and above',
-      count: stats.personal_details?.senior_count || 0
+      count: stats.barangay_inhabitants?.senior_citizen_count || 0
     },
     {
       group_name: 'PWD Residents',
       description: 'Persons with disabilities registered in the barangay',
-      count: stats.personal_details?.pwd_count || 0
+      count: stats.barangay_inhabitants?.pwd_count || 0
     }
   ];
 
@@ -283,8 +327,8 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
             <div className="bg-gradient-to-br from-green-500 to-emerald-600 text-white p-4 rounded-xl shadow-md transform hover:scale-105 transition-all duration-300">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-green-100 text-xs font-medium">Active Certificates</p>
-                  <p className="text-xl font-bold mt-1">{(stats.business_permit?.total || 0) + (stats.certificate_of_indigency?.total || 0) + (stats.certificate_of_employment?.total || 0)}</p>
+                  <p className="text-green-100 text-xs font-medium">Total Certificates</p>
+                  <p className="text-xl font-bold mt-1">{stats.total_records || 0}</p>
                 </div>
                 <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
                   <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -293,8 +337,9 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 </div>
               </div>
               <div className="mt-3 flex gap-3 text-xs text-green-100">
-                <span>Business: {stats.business_permit?.total || 0}</span>
-                <span>Indigency: {stats.certificate_of_indigency?.total || 0}</span>
+                <span>Business: {stats.business_permits?.total || 0}</span>
+                <span>Personal: {Math.max(0, (stats.total_records || 0) - (stats.business_permits?.total || 0))}</span>
+                <span>Kasambahay: 0</span>
               </div>
             </div>
 
@@ -304,12 +349,32 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                   <p className="text-purple-100 text-xs font-medium">Employment Rate</p>
                   <p className="text-xl font-bold mt-1">{employmentData[0]?.value || 0}%</p>
                 </div>
-                <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
-                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                  </svg>
+
+              <div className="flex items-center gap-3">
+                <div className="w-20 h-12" style={{ minWidth: 0, minHeight: 48 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={employmentData}
+                        innerRadius={15}
+                        outerRadius={20}
+                        dataKey="value"
+                        startAngle={90}
+                        endAngle={-270}
+                      >
+                        {employmentData.map((entry, index) => (
+                          <Cell key={`cell-${index}`} fill={index === 0 ? '#7c3aed' : '#10b981'} />
+                        ))}
+                      </Pie>
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="text-xs text-purple-100">
+                  <div>Employed: {employmentData[0].value}%</div>
+                  <div>Unemployed: {employmentData[1].value}%</div>
                 </div>
               </div>
+            </div>
               <div className="mt-3 flex gap-3 text-xs text-purple-100">
                 <span>Employed: {employmentData[0]?.value || 0}%</span>
                 <span>Unemployed: {employmentData[1]?.value || 0}%</span>
@@ -320,6 +385,26 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
         </div>
 
         {/* DEMOGRAPHIC INSIGHTS SECTION */}
+        {distributionMeta && distributionMeta.valid_distributions === false && (
+          <div className="mb-4 p-3 rounded-md bg-yellow-50 border-l-4 border-yellow-400 text-yellow-800">
+            <div className="flex items-start justify-between">
+              <div>
+                <div className="font-semibold">Data mismatch detected</div>
+                <div className="text-sm mt-1">Distribution totals do not match total population (<strong>{distributionMeta.total_population}</strong>).</div>
+                <div className="text-xs mt-2">
+                  <div className={distributionMeta.mismatches.age !== 0 ? 'text-red-700 font-semibold' : 'text-green-700'}>Age mismatch: {Math.abs(distributionMeta.mismatches.age)}</div>
+                  <div className={distributionMeta.mismatches.religion !== 0 ? 'text-red-700 font-semibold' : 'text-green-700'}>Religion mismatch: {Math.abs(distributionMeta.mismatches.religion)}</div>
+                  <div className={distributionMeta.mismatches.gender !== 0 ? 'text-red-700 font-semibold' : 'text-green-700'}>Gender mismatch: {Math.abs(distributionMeta.mismatches.gender)}</div>
+                  <div className={distributionMeta.mismatches.civil_status !== 0 ? 'text-red-700 font-semibold' : 'text-green-700'}>Civil status mismatch: {Math.abs(distributionMeta.mismatches.civil_status)}</div>
+                </div>
+              </div>
+              <div className="flex flex-col items-end gap-2">
+                <button onClick={fetchDemographics} className="text-sm text-yellow-800 hover:underline">Refresh</button>
+                <button onClick={() => setDistributionMeta(null)} className="text-sm text-yellow-700 hover:underline">Dismiss</button>
+              </div>
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-4 mb-6">
           {/* Gender Distribution */}
           <div className="bg-white p-4 rounded-xl shadow-md border border-gray-100 hover:shadow-lg transition-all duration-300">
@@ -330,7 +415,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 <div className="w-2 h-2 bg-pink-400 rounded-full"></div>
               </div>
             </div>
-            <div className="w-full h-52">
+            <div className="w-full h-52" style={{ minWidth: 0, minHeight: 208 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -358,7 +443,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                       className="w-2 h-2 rounded-full"
                       style={{ backgroundColor: idx === 0 ? '#3B82F6' : '#F472B6' }}
                     ></div>
-                    <span className="font-medium text-gray-700 text-xs">{item.gender}</span>
+                    <span className="font-medium text-gray-700 text-xs">{item.name}</span>
                   </div>
                   <strong className="text-sm font-bold">{item.count.toLocaleString()}</strong>
                 </div>
@@ -376,7 +461,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 </svg>
               </div>
             </div>
-            <div className="w-full h-52">
+            <div className="w-full h-52" style={{ minWidth: 0, minHeight: 208 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={demographics.age || []}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
@@ -435,7 +520,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 </svg>
               </div>
             </div>
-            <div className="w-full h-52">
+            <div className="w-full h-52" style={{ minWidth: 0, minHeight: 208 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
@@ -463,7 +548,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                       className="w-2 h-2 rounded-full"
                       style={{ backgroundColor: `hsl(${idx * 45}, 70%, 50%)` }}
                     ></div>
-                    <span className="font-medium text-gray-700 text-xs">{item.religion}</span>
+                    <span className="font-medium text-gray-700 text-xs">{item.name}</span>
                   </div>
                   <strong className="text-sm font-bold">{item.count.toLocaleString()}</strong>
                 </div>
@@ -483,7 +568,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 <span>Applications per month</span>
               </div>
             </div>
-            <div className="w-full h-60">
+            <div className="w-full h-60" style={{ minWidth: 0, minHeight: 240 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={documentStats}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
@@ -495,6 +580,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     tickLine={{ stroke: '#e5e7eb' }}
                   />
                   <YAxis 
+                    ticks={yTicks}
                     fontSize={10} 
                     tick={{ fill: '#6b7280' }}
                     axisLine={{ stroke: '#e5e7eb' }}
@@ -542,7 +628,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="w-full h-52">
+              <div className="w-full h-52" style={{ minWidth: 0, minHeight: 208 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={demographics.civil_status || []}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
@@ -616,7 +702,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
               </div>
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="w-full h-64">
+              <div className="w-full h-64" style={{ minWidth: 0, minHeight: 256 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -657,7 +743,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                         {item.count.toLocaleString()}
                       </div>
                       <div className="text-xs text-gray-500">
-                        {Math.round((item.count / (sectoralGroupsData.reduce((sum, item) => sum + item.count, 0) || 1)) * 100)}%
+                        {Math.round((item.count / Math.max(totalPopulation, 1)) * 100)}%
                       </div>
                     </div>
                   </div>

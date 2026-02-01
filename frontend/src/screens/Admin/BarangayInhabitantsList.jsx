@@ -13,6 +13,11 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
   const [selectedCertificate, setSelectedCertificate] = useState(null);
   const [additionalData, setAdditionalData] = useState({});
   const [missingFields, setMissingFields] = useState([]);
+  const [showFamilyAssignment, setShowFamilyAssignment] = useState(false);
+  const [familyAssignmentData, setFamilyAssignmentData] = useState({
+    relationship: 'Head',
+    targetFamily: null
+  });
 
   useEffect(() => {
     fetchData();
@@ -33,7 +38,7 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
         toast.error('Failed to load inhabitants data');
       }
 
-      // Fetch residents for drag and drop
+      // Fetch ALL residents from resident_details table for drag and drop
       const residentsResponse = await fetch('http://localhost:3001/api/resident-details', {
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('token')}`
@@ -53,42 +58,53 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
     }
   };
 
-  const handleDragStart = (e, resident) => {
-    setDraggedResident(resident);
-    e.dataTransfer.effectAllowed = 'move';
-  };
-
-  const handleDragOver = (e) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-  };
-
-  const handleDrop = async (e) => {
-    e.preventDefault();
-    if (!draggedResident) return;
-
+  const handleResidentClick = (resident) => {
     // Check if resident is already in inhabitants list
     const isAlreadyInhabitant = inhabitants.some(inhabitant =>
-      inhabitant.first_name === draggedResident.first_name &&
-      inhabitant.last_name === draggedResident.last_name &&
-      inhabitant.date_of_birth === draggedResident.date_of_birth
+      inhabitant.first_name === resident.first_name &&
+      inhabitant.last_name === resident.last_name &&
+      inhabitant.date_of_birth === resident.date_of_birth
     );
 
     if (isAlreadyInhabitant) {
       toast.error('This resident is already in the barangay inhabitants list');
-      setDraggedResident(null);
       return;
     }
 
+    // Show family assignment modal for new residents
+    setFamilyAssignmentData({
+      relationship: 'Head',
+      targetFamily: null
+    });
+    setShowFamilyAssignment(true);
+    setDraggedResident(resident); // Keep reference for when assignment is confirmed
+  };
+
+  const handleFamilyAssignmentSubmit = async () => {
+    if (!draggedResident) return;
+
     try {
+      // Determine household number and address based on assignment
+      let household_no, address;
+      
+      if (familyAssignmentData.targetFamily) {
+        // Adding to existing family
+        household_no = familyAssignmentData.targetFamily;
+        address = familyAssignmentData.targetFamily;
+      } else {
+        // Creating new family (Head)
+        household_no = draggedResident.address;
+        address = draggedResident.address;
+      }
+
       // Convert resident to barangay inhabitant
       const inhabitantData = {
         region: 'NCR',
         province: 'Metro Manila',
         city_municipality: 'Quezon City',
         barangay: 'Kalusugan',
-        household_no: draggedResident.address, // Use address as household identifier
-        address: draggedResident.address,
+        household_no: household_no,
+        address: address,
         last_name: draggedResident.last_name,
         first_name: draggedResident.first_name,
         middle_name: draggedResident.middle_name || '',
@@ -99,12 +115,12 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
         civil_status: draggedResident.civil_status,
         citizenship: draggedResident.citizenship,
         occupation: draggedResident.occupation,
-        housing_status: 'Owned', // Default assumption
-        years_residing: 5, // Default assumption
+        housing_status: 'Owned',
+        years_residing: 5,
         registered_voter: draggedResident.registered_voter ? 'Yes' : 'No',
         health_problem: '',
-        septic_tank: 'Not Applicable', // Default assumption
-        relationship_to_head: 'Head', // Default to head for now
+        septic_tank: 'Not Applicable',
+        relationship_to_head: familyAssignmentData.relationship,
         date_accomplished: new Date().toISOString().split('T')[0]
       };
 
@@ -118,9 +134,9 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
       });
 
       if (response.ok) {
-        // Remove from residents list and add to inhabitants
+        // Remove from residents list and refresh inhabitants
         setResidents(prev => prev.filter(r => r.id !== draggedResident.id));
-        fetchData(); // Refresh inhabitants list
+        fetchData();
         toast.success('Resident successfully added to barangay inhabitants!');
       } else {
         toast.error('Failed to add resident to barangay inhabitants');
@@ -130,7 +146,22 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
       toast.error('Error occurred while adding resident');
     }
 
+    // Reset state
+    setShowFamilyAssignment(false);
     setDraggedResident(null);
+    setFamilyAssignmentData({
+      relationship: 'Head',
+      targetFamily: null
+    });
+  };
+
+  const handleFamilyAssignmentCancel = () => {
+    setShowFamilyAssignment(false);
+    setDraggedResident(null);
+    setFamilyAssignmentData({
+      relationship: 'Head',
+      targetFamily: null
+    });
   };
 
   // Group inhabitants by address (family grouping)
@@ -421,12 +452,6 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
           <h1 className="text-2xl font-bold text-gray-800">Barangay Inhabitants Records</h1>
           <div className="flex gap-4">
             <button
-              onClick={() => onNavigate('admin-resident-details')}
-              className="bg-green-600 text-white px-4 py-2 rounded-md hover:bg-green-700 flex items-center gap-2"
-            >
-              + Add Resident
-            </button>
-            <button
               onClick={() => onNavigate('rbi')}
               className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 flex items-center gap-2"
             >
@@ -457,17 +482,16 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
 
         {/* DRAG AND DROP CONTAINER */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* RESIDENTS LIST (DRAGGABLE) */}
+          {/* RESIDENTS LIST (CLICK TO SELECT) */}
           <div className="bg-white rounded-lg shadow p-6">
             <h2 className="text-lg font-semibold mb-4 text-gray-800">Available Residents</h2>
-            <p className="text-sm text-gray-600 mb-4">Drag residents to add them to barangay inhabitants</p>
+            <p className="text-sm text-gray-600 mb-4">Click residents to add them to barangay inhabitants</p>
             <div className="space-y-2 max-h-96 overflow-y-auto">
               {filteredResidents.map((resident) => (
                 <div
                   key={resident.id}
-                  draggable
-                  onDragStart={(e) => handleDragStart(e, resident)}
-                  className="p-3 bg-gray-50 rounded-md border cursor-move hover:bg-gray-100 transition-colors"
+                  onClick={() => handleResidentClick(resident)}
+                  className="p-3 bg-gray-50 rounded-md border cursor-pointer hover:bg-gray-100 transition-colors"
                 >
                   <div className="font-medium text-gray-800">{resident.full_name}</div>
                   <div className="text-sm text-gray-600">{resident.address}</div>
@@ -484,12 +508,8 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
             </div>
           </div>
 
-          {/* BARANGAY INHABITANTS LIST (DROP TARGET) */}
-          <div
-            className="bg-white rounded-lg shadow p-6 border-2 border-dashed border-gray-300"
-            onDragOver={handleDragOver}
-            onDrop={handleDrop}
-          >
+          {/* BARANGAY INHABITANTS LIST */}
+          <div className="bg-white rounded-lg shadow p-6">
             <h2 className="text-lg font-semibold mb-4 text-gray-800">Barangay Inhabitants</h2>
             <p className="text-sm text-gray-600 mb-4">Drop residents here to add them to the records</p>
             <div className="space-y-4 max-h-96 overflow-y-auto">
@@ -715,6 +735,118 @@ export default function BarangayInhabitantsList({ onNavigate, onLogout }) {
                     className="px-4 py-2 bg-purple-600 text-white rounded-md hover:bg-purple-700"
                   >
                     Generate Certificate
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* FAMILY ASSIGNMENT MODAL */}
+        {showFamilyAssignment && (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+            <div className="bg-white rounded-lg shadow-xl max-w-md w-full mx-4">
+              <div className="p-6">
+                <h2 className="text-xl font-bold text-gray-800 mb-4">Assign Resident to Family</h2>
+                <p className="text-sm text-gray-600 mb-6">
+                  Add {draggedResident?.full_name} to a family group
+                </p>
+
+                <div className="space-y-4">
+                  {/* Relationship Selection */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Relationship to Head
+                    </label>
+                    <select
+                      value={familyAssignmentData.relationship}
+                      onChange={(e) => setFamilyAssignmentData(prev => ({ 
+                        ...prev, 
+                        relationship: e.target.value 
+                      }))}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="Head">Head of Family</option>
+                      <option value="Spouse">Spouse</option>
+                      <option value="Child">Child</option>
+                      <option value="Parent">Parent</option>
+                      <option value="Sibling">Sibling</option>
+                      <option value="Grandparent">Grandparent</option>
+                      <option value="Grandchild">Grandchild</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+
+                  {/* Family Assignment */}
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Family Assignment
+                    </label>
+                    <div className="space-y-2">
+                      <label className="flex items-center">
+                        <input
+                          type="radio"
+                          checked={!familyAssignmentData.targetFamily}
+                          onChange={() => setFamilyAssignmentData(prev => ({ 
+                            ...prev, 
+                            targetFamily: null 
+                          }))}
+                          className="mr-2 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span className="text-sm">Create new family (Head of Household)</span>
+                      </label>
+                      
+                      <label className="flex items-center">
+                        <input
+                          type="radio"
+                          checked={!!familyAssignmentData.targetFamily}
+                          onChange={() => setFamilyAssignmentData(prev => ({ 
+                            ...prev, 
+                            targetFamily: Object.keys(groupedInhabitants)[0] || null 
+                          }))}
+                          className="mr-2 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span className="text-sm">Add to existing family</span>
+                      </label>
+
+                      {familyAssignmentData.targetFamily && (
+                        <div className="ml-4 mt-2 p-3 bg-gray-50 rounded-md">
+                          <label className="block text-xs font-medium text-gray-700 mb-1">
+                            Select Family
+                          </label>
+                          <select
+                            value={familyAssignmentData.targetFamily || ''}
+                            onChange={(e) => setFamilyAssignmentData(prev => ({ 
+                              ...prev, 
+                              targetFamily: e.target.value 
+                            }))}
+                            className="w-full px-2 py-1 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+                          >
+                            <option value="">-- Select Family Address --</option>
+                            {Object.keys(groupedInhabitants).map(address => (
+                              <option key={address} value={address}>
+                                {address} ({groupedInhabitants[address].length} members)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 mt-6">
+                  <button
+                    onClick={handleFamilyAssignmentCancel}
+                    className="px-4 py-2 border border-gray-300 rounded-md bg-white hover:bg-gray-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleFamilyAssignmentSubmit}
+                    className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
+                  >
+                    Add to Family
                   </button>
                 </div>
               </div>

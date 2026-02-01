@@ -5,210 +5,180 @@ import qc from '../../../assets/qc.png';
 import bgp from '../../../assets/bgp.png';
 
 export default function Residency2({ formData = {}, onBack, onLogout }) {
-
-  const handlePrint = async () => {
-    try {
-      // Transform form data to match API schema
-      const transformedData = {
-        ...formData,
-        // Transform boolean fields
-        pwd: formData.pwd === 'yes',
-        tenant: formData.is_tenant === 'yes',
-        living_with_relative: formData.living_with_relative === 'yes',
-        registered_voter: formData.registered_voter === 'yes',
-        house_owner: formData.house_owner === 'yes',
-        kasambahay: formData.is_kasambahay === 'yes',
-        // Transform gender to match schema
-        gender: formData.gender ? formData.gender.charAt(0).toUpperCase() + formData.gender.slice(1) : undefined,
-        // Transform civil status
-        civil_status: formData.civil_status ? formData.civil_status.charAt(0).toUpperCase() + formData.civil_status.slice(1) : undefined,
-        // Transform certificate type (always 'Clearance' for this component)
-        certificate_type: 'Clearance',
-        // Transform residency length to match schema
-        residency_length: formData.years_residing === 'less_than_1' ? 'Less than 1 year' :
-                         formData.years_residing === '1-5' ? '1-5 years' :
-                         formData.years_residing === '6-10' ? '6-10 years' :
-                         formData.years_residing === '11-20' ? 'More than 10 years' :
-                         formData.years_residing === 'more_than_20' ? 'More than 10 years' :
-                         formData.years_residing === 'since_birth' ? 'More than 10 years' :
-                         undefined,
-        // Transform employment status to match schema
-        employment_status: formData.employment_status === 'employed' ? 'Employed' :
-                          formData.employment_status === 'unemployed' ? 'Unemployed' :
-                          formData.employment_status === 'self-employed' ? 'Self-Employed' :
-                          formData.employment_status === 'student' ? 'Student' :
-                          formData.employment_status === 'retired' ? 'Retired' :
-                          undefined,
-        // Transform educational attainment to match schema
-        educational_attainment: formData.educational_attainment === 'elementary' ? 'Elementary' :
-                               formData.educational_attainment === 'high_school' ? 'High School' :
-                               formData.educational_attainment === 'college' ? 'College' :
-                               formData.educational_attainment === 'vocational' ? 'Vocational' :
-                               formData.educational_attainment === 'post_graduate' ? 'Postgraduate' :
-                               undefined,
-        // Add missing required fields
-        citizenship: formData.citizenship,
-        // Calculate age from date of birth if available
-        age: formData.date_of_birth ? Math.floor((new Date() - new Date(formData.date_of_birth)) / (365.25 * 24 * 60 * 60 * 1000)) : undefined,
-        religion: formData.religion,
-        contact_no: formData.contact_no,
-        province: formData.province,
-        purpose: formData.purpose || 'Certificate of Residency',
-        
-        // Boolean fields
-        pwd: formData.pwd === 'yes',
-        tenant: formData.is_tenant === 'yes',
-        house_owner_name: (formData.is_tenant === 'yes') ? formData.house_owner_name : undefined,
-        living_with_relative: formData.living_with_relative === 'yes',
-        relative_name: (formData.living_with_relative === 'yes') ? formData.relative_name : undefined,
-        relative_relationship: (formData.living_with_relative === 'yes') ? formData.relative_relationship : undefined,
-        registered_voter: formData.registered_voter === 'yes',
-        house_owner: formData.house_owner === 'yes',
-        kasambahay: formData.is_kasambahay === 'yes',
-      };
-
-      // Save resident data to database first
-      const response = await fetch('/api/personal-details', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(transformedData),
-      });
-
-      const result = await response.json();
-
-      if (result.success) {
-        toast.success('Resident data saved successfully');
-        
-        // Generate PDF using pdfkit directly in frontend
-        generatePDF(transformedData);
-      } else {
-        console.error('Backend validation errors:', result.errors);
-        toast.error(result.message || 'Failed to save resident data');
-      }
-    } catch (error) {
-      console.error('Error saving resident data:', error);
-      toast.error('Failed to save resident data. Please try again.');
-    }
-  };
-
-  // Function to generate PDF using pdfkit
-  const generatePDF = async (data) => {
-    try {
-      // Import pdfkit dynamically
-      const PDFDocument = (await import('pdfkit')).default;
-      const blobStream = (await import('blob-stream')).default;
-
-      // Create a new PDF document
-      const doc = new PDFDocument({
-        size: [612, 792], // 8.5in x 11in in points
-        margins: { top: 100, bottom: 100, left: 100, right: 100 }
-      });
-
-      // Create blob stream
-      const stream = doc.pipe(blobStream());
-
-      // Set up document properties
-      doc.info.Title = 'Certificate of Residency';
-      doc.info.Author = 'Barangay Kalusugan';
-      doc.info.Subject = 'Residency Certificate';
-      doc.info.CreationDate = new Date();
-
-      // Add content to PDF
-      const fontSize = 11;
-      let yPosition = 100;
-
-      // Header section
-      doc.font('Helvetica-Bold').fontSize(16).text('CERTIFICATE OF RESIDENCY', {
-        align: 'center'
-      });
-      yPosition += 40;
-
-      // Body content
-      doc.font('Helvetica-Bold').fontSize(fontSize).text('To Whom This May Concern:', {
-        align: 'left'
-      });
-      yPosition += 20;
-
-      // Main content
-      const applicantName = data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''}`.trim() : '___________________________';
-      const age = data.age || '___';
-      const civilStatus = data.civil_status || '_______________';
-      const address = data.address || '_______________________________';
-      const yearsResiding = data.years_residing || '___';
-
-      const content = `This is to certify that ${applicantName}, ${age} years old, ${civilStatus}, is a bonafide resident of ${address} Quezon City, this barangay.
-
-Further certify that ${applicantName} is a resident in this barangay for ${yearsResiding} years/months now up to present.
-
-That of my own personal knowledge he / she did not commit any unlawful acts and has no derogatory record in our barangay.
-
-This certification is being issued upon the request of the above-named applicant for ${data.purpose || '_______________________________'}.
-
-Issued this ___ day of ______________ , ___ in Barangay Kalusugan, Quezon City.`;
-
-      doc.font('Helvetica').fontSize(fontSize).text(content, {
-        align: 'justify',
-        lineGap: 4
-      });
-      yPosition += 150;
-
-      // Signature section
-      yPosition += 60;
-      doc.moveTo(300, yPosition).lineTo(500, yPosition).stroke();
-      yPosition += 20;
-      
-      doc.font('Helvetica-Bold').fontSize(fontSize).text('HON. ROCKY DELA CRUZ RABANAL', {
-        align: 'center'
-      });
-      yPosition += 15;
-      
-      doc.font('Helvetica').fontSize(fontSize - 1).text('Punong Barangay', {
-        align: 'center'
-      });
-
-      // End the document
-      doc.end();
-
-      // Wait for the stream to finish
-      stream.on('finish', () => {
-        const blob = stream.toBlob('application/pdf');
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `residency-certificate-${Date.now()}.pdf`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.URL.revokeObjectURL(url);
-        toast.success('PDF generated successfully');
-        
-        // Redirect back to dashboard after successful generation
-        setTimeout(() => {
-          onBack();
-        }, 1000);
-      });
-
-    } catch (error) {
-      console.error('PDF generation error:', error);
-      toast.error('Failed to generate PDF');
-    }
+  // Ensure formData has all required fields with defaults
+  const safeFormData = {
+    // Name components
+    first_name: formData.first_name || '',
+    middle_name: formData.middle_name || '',
+    last_name: formData.last_name || '',
+    suffix: formData.suffix || '',
+    full_name: formData.full_name || '',
+    
+    // Address
+    address: formData.address || '',
+    
+    // Personal information
+    age: formData.age || '',
+    civil_status: formData.civil_status || '',
+    date_of_birth: formData.date_of_birth || '',
+    gender: formData.gender || '',
+    occupation: formData.occupation || '',
+    citizenship: formData.citizenship || '',
+    religion: formData.religion || '',
+    
+    // Certificate specific
+    certificate_type: formData.certificate_type || 'Clearance',
+    purpose: formData.purpose || 'Certificate of Residency',
+    
+    // Boolean fields
+    pwd: formData.pwd || false,
+    tenant: formData.tenant || false,
+    living_with_relative: formData.living_with_relative || false,
+    registered_voter: formData.registered_voter || false,
+    house_owner: formData.house_owner || false,
+    kasambahay: formData.kasambahay || false,
+    
+    // Additional fields
+    business_name: formData.business_name || '',
+    business_address: formData.business_address || '',
+    business_type: formData.business_type || '',
+    business_owner: formData.business_owner || '',
+    employer_name: formData.employer_name || '',
+    employer_address: formData.employer_address || '',
+    household_head: formData.household_head || '',
+    household_members: formData.household_members || '',
+    years_residing: formData.years_residing || '',
+    educational_attainment: formData.educational_attainment || '',
+    employment_status: formData.employment_status || '',
+    
+    // Contact and identification
+    contact_no: formData.contact_no || '',
+    place_of_birth: formData.place_of_birth || '',
+    province: formData.province || 'Quezon City',
+    
+    // Metadata
+    record_id: formData.record_id || '',
+    record_type: formData.record_type || '',
+    source_system: formData.source_system || 'dashboard_selection'
   };
 
   // Format date to readable format
   const formatDate = (dateString) => {
     if (!dateString) return '';
+    const date = new Date(dateString);
+    return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  };
+
+  const handlePrint = async () => {
     try {
-      const date = new Date(dateString);
-      // Check if date is valid
-      if (isNaN(date.getTime())) return '';
-      return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+      // Use safeFormData which already has the properly formatted data
+      const transformedData = {
+        ...safeFormData,
+        // Transform boolean fields to match API schema
+        pwd: safeFormData.pwd === true || safeFormData.pwd === 'yes' || safeFormData.pwd === 'true',
+        tenant: safeFormData.tenant === true || safeFormData.tenant === 'yes' || safeFormData.tenant === 'true',
+        living_with_relative: safeFormData.living_with_relative === true || safeFormData.living_with_relative === 'yes' || safeFormData.living_with_relative === 'true',
+        registered_voter: safeFormData.registered_voter === true || safeFormData.registered_voter === 'yes' || safeFormData.registered_voter === 'true',
+        house_owner: safeFormData.house_owner === true || safeFormData.house_owner === 'yes' || safeFormData.house_owner === 'true',
+        kasambahay: safeFormData.kasambahay === true || safeFormData.kasambahay === 'yes' || safeFormData.kasambahay === 'true',
+        // Transform gender to match schema
+        gender: safeFormData.gender ? safeFormData.gender.charAt(0).toUpperCase() + safeFormData.gender.slice(1) : undefined,
+        // Transform civil status
+        civil_status: safeFormData.civil_status ? safeFormData.civil_status.charAt(0).toUpperCase() + safeFormData.civil_status.slice(1) : undefined,
+        // Set certificate type for residency certificate
+        certificate_type: 'Certificate of Residency',
+        // Transform residency length to match schema
+        residency_length: safeFormData.years_residing === 'less_than_1' ? 'Less than 1 year' :
+                         safeFormData.years_residing === '1-5' ? '1-5 years' :
+                         safeFormData.years_residing === '6-10' ? '6-10 years' :
+                         safeFormData.years_residing === '11-20' ? 'More than 10 years' :
+                         safeFormData.years_residing === 'more_than_20' ? 'More than 10 years' :
+                         safeFormData.years_residing === 'since_birth' ? 'More than 10 years' :
+                         safeFormData.years_residing || undefined,
+        // Transform employment status to match schema
+        employment_status: safeFormData.employment_status === 'employed' ? 'Employed' :
+                          safeFormData.employment_status === 'unemployed' ? 'Unemployed' :
+                          safeFormData.employment_status === 'self-employed' ? 'Self-Employed' :
+                          safeFormData.employment_status === 'student' ? 'Student' :
+                          safeFormData.employment_status === 'retired' ? 'Retired' :
+                          safeFormData.employment_status || undefined,
+        // Transform educational attainment to match schema
+        educational_attainment: safeFormData.educational_attainment === 'elementary' ? 'Elementary' :
+                               safeFormData.educational_attainment === 'high_school' ? 'High School' :
+                               safeFormData.educational_attainment === 'college' ? 'College' :
+                               safeFormData.educational_attainment === 'vocational' ? 'Vocational' :
+                               safeFormData.educational_attainment === 'post_graduate' ? 'Postgraduate' :
+                               safeFormData.educational_attainment || undefined,
+        // Ensure required fields are present
+        citizenship: safeFormData.citizenship || 'Filipino',
+        religion: safeFormData.religion || 'Catholic',
+        contact_no: safeFormData.contact_no || '',
+        province: safeFormData.province || 'Quezon City',
+        purpose: safeFormData.purpose || 'Certificate of Residency',
+        // Calculate age from date of birth if available
+        age: safeFormData.date_of_birth ? Math.floor((new Date() - new Date(safeFormData.date_of_birth)) / (365.25 * 24 * 60 * 60 * 1000)) : (safeFormData.age || ''),
+      };
+
+      // Generate PDF using backend API directly (no validation required)
+      generatePDF(transformedData);
     } catch (error) {
-      console.error('Date formatting error:', error);
-      return '';
+      console.error('Error generating certificate:', error);
+      // Continue with PDF generation even if there's an error
+      generatePDF({
+        ...safeFormData,
+        certificate_type: 'Certificate of Residency',
+        purpose: safeFormData.purpose || 'Certificate of Residency',
+        citizenship: 'Filipino',
+        religion: 'Catholic',
+        contact_no: '',
+        province: 'Quezon City',
+        age: safeFormData.age || '',
+      });
     }
   };
+
+  // Function to generate PDF using backend API
+  const generatePDF = async (data) => {
+    try {
+      // Call the backend residency PDF generation endpoint
+      const response = await fetch('/api/residency/generate-pdf', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(data)
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      // Get the PDF blob from the response
+      const pdfBlob = await response.blob();
+      
+      // Create a download link for the PDF
+      const url = window.URL.createObjectURL(pdfBlob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `residency-certificate-${Date.now()}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      
+      toast.success('PDF generated successfully');
+      
+      // Redirect back to dashboard after successful generation
+      setTimeout(() => {
+        onBack();
+      }, 1000);
+
+    } catch (error) {
+      console.error('PDF generation error:', error);
+      toast.error('Failed to generate PDF. Please try again.');
+    }
+  };
+
 
   return (
     <div className="min-h-screen bg-gray-100">
@@ -465,13 +435,13 @@ Issued this ___ day of ______________ , ___ in Barangay Kalusugan, Quezon City.`
           onClick={onBack}
           className="px-4 py-2 border border-gray-400 rounded-md bg-white hover:bg-gray-50"
         >
-          Back
+          Back to Dashboard
         </button>
         <button
           onClick={handlePrint}
           className="px-4 py-2 bg-purple-600 text-white rounded-md hover:bg-purple-700"
         >
-          Continue Generate
+          Generate PDF Certificate
         </button>
       </div>
 

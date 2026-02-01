@@ -81,6 +81,37 @@ class CertificateLog extends BaseModel {
     const [rows] = await this.pool.execute(sql, [`%${name}%`, limit]);
     return rows;
   }
+
+  async checkRecentCertificate(residentName, certificateType, months = 6) {
+    const sql = `
+      SELECT
+        id,
+        certificate_type,
+        created_at
+      FROM certificate_logs
+      WHERE resident_name = ?
+        AND certificate_type = ?
+        AND created_at >= DATE_SUB(NOW(), INTERVAL ? MONTH)
+      ORDER BY created_at DESC
+      LIMIT 1
+    `;
+    const [rows] = await this.pool.execute(sql, [residentName, certificateType, months]);
+    return rows.length > 0 ? rows[0] : null;
+  }
+
+  async getRecentCertificatesByResident(residentName, months = 6) {
+    const sql = `
+      SELECT
+        certificate_type,
+        created_at
+      FROM certificate_logs
+      WHERE resident_name = ?
+        AND created_at >= DATE_SUB(NOW(), INTERVAL ? MONTH)
+      ORDER BY created_at DESC
+    `;
+    const [rows] = await this.pool.execute(sql, [residentName, months]);
+    return rows;
+  }
 }
 
 module.exports = new CertificateLog();

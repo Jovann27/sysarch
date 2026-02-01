@@ -48,6 +48,23 @@ class ResidentDetails extends BaseModel {
     return rows;
   }
 
+  async getAllRecords(limit = 50) {
+    const sql = `
+      SELECT
+        id,
+        CONCAT(first_name, ' ', COALESCE(middle_name, ''), ' ', last_name, COALESCE(CONCAT(' ', suffix), '')) as full_name,
+        address,
+        certificate_type as type,
+        purpose,
+        created_at as date_issued
+      FROM resident_details
+      ORDER BY created_at DESC
+      LIMIT ?
+    `;
+    const [rows] = await this.pool.execute(sql, [limit]);
+    return rows;
+  }
+
   async searchByName(name, limit = 20) {
     const sql = `
       SELECT
@@ -185,6 +202,20 @@ class ResidentDetails extends BaseModel {
           WHEN house_owner = 1 THEN 'Permanent (House Owner)'
           ELSE 'Other'
         END
+      ORDER BY count DESC
+    `;
+    const [rows] = await this.pool.execute(sql);
+    return rows;
+  }
+
+  async getCivilStatusDistribution() {
+    const sql = `
+      SELECT
+        civil_status,
+        COUNT(*) as count
+      FROM resident_details
+      WHERE civil_status IS NOT NULL AND civil_status != ''
+      GROUP BY civil_status
       ORDER BY count DESC
     `;
     const [rows] = await this.pool.execute(sql);

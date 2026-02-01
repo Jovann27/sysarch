@@ -116,6 +116,39 @@ router.post('/business-permit/generate-pdf', optionalAuth, async (req, res) => {
   try {
     const data = req.body;
 
+    // Check for 6-month restriction
+    const residentName = data.proprietor_name || '';
+    if (residentName) {
+      const recentCertificate = await CertificateLog.checkRecentCertificate(residentName, 'Business Permit', 6);
+      if (recentCertificate) {
+        const lastDate = new Date(recentCertificate.created_at);
+        const now = new Date();
+        const diffTime = Math.abs(now - lastDate);
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        const daysUntilEligible = 180 - diffDays;
+
+        return res.status(400).json({
+          success: false,
+          message: `A Business Permit was already issued to ${residentName} on ${lastDate.toLocaleDateString()}. Residents can only request one business permit every 6 months. Please wait ${daysUntilEligible} more days before requesting again.`
+        });
+      }
+    }
+
+    // Log the certificate generation to certificate_logs table
+    try {
+      await CertificateLog.create({
+        resident_id: data.resident_id || null,
+        resident_name: residentName || 'Unknown',
+        resident_address: data.business_address || 'Unknown',
+        certificate_type: 'Business Permit',
+        purpose: 'Business Permit',
+        generated_by: req.user ? req.user.username : 'System'
+      });
+    } catch (logError) {
+      console.warn('Failed to log certificate generation:', logError);
+      // Continue with PDF generation even if logging fails
+    }
+
     // Fetch officials data
     let officialsMap = {};
     try {
@@ -536,7 +569,7 @@ router.post('/business-permit/generate-pdf', optionalAuth, async (req, res) => {
   }
 });
 
-// Get dashboard records (recent submissions)
+// Get dashboard records (all residents)
 router.get('/records', optionalAuth, async (req, res) => {
   try {
     const { search, limit = 50 } = req.query;
@@ -553,11 +586,11 @@ router.get('/records', optionalAuth, async (req, res) => {
       inhabitantsRecords = await BarangayInhabitants.searchByName(search, Math.ceil(limit / 4));
       businessPermitRecords = await BusinessPermit.searchByName(search, Math.ceil(limit / 4));
     } else {
-      // Recent records
-      personalDetailsRecords = await ResidentDetails.getRecentRecords(Math.ceil(limit / 4));
-      kasambahayRecords = await Kasambahay.getRecentRecords(Math.ceil(limit / 4));
-      inhabitantsRecords = await BarangayInhabitants.getRecentRecords(Math.ceil(limit / 4));
-      businessPermitRecords = await BusinessPermit.getRecentRecords(Math.ceil(limit / 4));
+      // Get all records instead of just recent ones
+      personalDetailsRecords = await ResidentDetails.getAllRecords(Math.ceil(limit / 4));
+      kasambahayRecords = await Kasambahay.getAllRecords(Math.ceil(limit / 4));
+      inhabitantsRecords = await BarangayInhabitants.getAllRecords(Math.ceil(limit / 4));
+      businessPermitRecords = await BusinessPermit.getAllRecords(Math.ceil(limit / 4));
     }
 
     // Format and combine results
@@ -614,24 +647,74 @@ router.get('/records', optionalAuth, async (req, res) => {
   }
 });
 
-// Get dashboard statistics
+// Get dashboard statistics - ONLY from residents table
 router.get('/stats', optionalAuth, async (req, res) => {
   try {
-    const [personalStats, kasambahayStats, inhabitantsStats, businessPermitStats] = await Promise.all([
-      ResidentDetails.getStats(),
-      Kasambahay.getStats(),
-      BarangayInhabitants.getStats(),
-      BusinessPermit.getStats()
-    ]);
+    // Get stats from resident_details table (main residents table)
+    const residentStats = await ResidentDetails.getStats();
+    
+    // Get business permits stats for certificate count
+    const businessPermitStats = await BusinessPermit.getStats();
+    
+    // Calculate voter and non-voter statistics
+    const totalPopulation = residentStats.total || 0;
+    const voterCount = residentStats.voter_count || 0;
+    const nonVoterCount = totalPopulation - voterCount;
+    
+    // Use resident-based kasambahay count for employment data
+    const employedCount = residentStats.kasambahay_count || 0;
+    const unemployedCount = totalPopulation - employedCount;
+    
+    // Calculate employment rate percentages
+    const employmentPercentage = totalPopulation > 0 ? Math.round((employedCount / totalPopulation) * 100) : 0;
+    const unemploymentPercentage = 100 - employmentPercentage;
+
+    // Calculate total certificates from certificate_logs table
+    const [certificateLogs] = await CertificateLog.pool.execute(`
+      SELECT COUNT(*) as total_certificates 
+      FROM certificate_logs 
+      WHERE certificate_type IN ('Certificate of Indigency', 'Certificate of Employment', 'Certificate of Residency')
+    `);
+    
+    // Total issued documents = certificates + business permits
+    const totalCertificates = (certificateLogs[0]?.total_certificates || 0) + (businessPermitStats.total || 0);
+    
+    // Personal certificates count (only certificates that have been requested/generated)
+    const personalCertificates = certificateLogs[0]?.total_certificates || 0;
+
+    // Kasambahay registrations count
+    const kasambahayStats = await Kasambahay.getStats();
+    const kasambahayRegistrations = kasambahayStats.total || 0;
 
     res.json({
       success: true,
       data: {
-        personal_details: personalStats,
-        kasambahay: kasambahayStats,
-        barangay_inhabitants: inhabitantsStats,
+        resident_details: residentStats,
         business_permits: businessPermitStats,
-        total_records: personalStats.total + kasambahayStats.total + inhabitantsStats.total + businessPermitStats.total
+        // Active certificates breakdown
+        active_certificates: {
+          business: businessPermitStats.total || 0,
+          personal: personalCertificates || 0,
+          kasambahay: kasambahayRegistrations || 0,
+          total: totalCertificates || 0
+        },
+        // Population statistics
+        population: {
+          total_population: totalPopulation,
+          voters: voterCount,
+          non_voters: nonVoterCount,
+          voter_percentage: totalPopulation > 0 ? Math.round((voterCount / totalPopulation) * 100) : 0,
+          non_voter_percentage: totalPopulation > 0 ? Math.round((nonVoterCount / totalPopulation) * 100) : 0
+        },
+        // Employment statistics
+        employment_rate: {
+          total_population: totalPopulation,
+          employed: employedCount,
+          unemployed: unemployedCount,
+          employment_percentage: totalPopulation > 0 ? Math.round((employedCount / totalPopulation) * 100) : 0,
+          unemployment_percentage: totalPopulation > 0 ? Math.round((unemployedCount / totalPopulation) * 100) : 0
+        },
+        total_records: totalCertificates // Total certificates from certificate_logs table
       }
     });
   } catch (error) {
@@ -726,13 +809,33 @@ router.get('/monthly-stats', optionalAuth, async (req, res) => {
 // Get resident distribution statistics
 router.get('/distribution-stats', optionalAuth, async (req, res) => {
   try {
-    const [ageDistribution, religionDistribution, genderDistribution, sectoralDistribution, residentialDistribution] = await Promise.all([
+    const stats = await ResidentDetails.getStats();
+    const totalPopulation = stats ? Number(stats.total) || 0 : 0;
+
+    const [ageDistribution, religionDistribution, genderDistribution, sectoralDistribution, residentialDistribution, civilStatusDistribution] = await Promise.all([
       ResidentDetails.getAgeDistribution(),
       ResidentDetails.getReligionDistribution(),
       ResidentDetails.getGenderDistribution(),
       ResidentDetails.getSectoralDistribution(),
-      ResidentDetails.getResidentialDistribution()
+      ResidentDetails.getResidentialDistribution(),
+      ResidentDetails.getCivilStatusDistribution()
     ]);
+
+    const sumCounts = (arr) => (arr || []).reduce((s, item) => s + (item && item.count ? Number(item.count) : 0), 0);
+
+    const ageSum = sumCounts(ageDistribution);
+    const religionSum = sumCounts(religionDistribution);
+    const genderSum = sumCounts(genderDistribution);
+    const civilStatusSum = sumCounts(civilStatusDistribution);
+
+    const mismatches = {
+      age: totalPopulation - ageSum,
+      religion: totalPopulation - religionSum,
+      gender: totalPopulation - genderSum,
+      civil_status: totalPopulation - civilStatusSum
+    };
+
+    const valid = Object.values(mismatches).every(diff => diff === 0);
 
     res.json({
       success: true,
@@ -741,7 +844,13 @@ router.get('/distribution-stats', optionalAuth, async (req, res) => {
         religion_distribution: religionDistribution,
         gender_distribution: genderDistribution,
         sectoral_distribution: sectoralDistribution,
-        residential_distribution: residentialDistribution
+        residential_distribution: residentialDistribution,
+        civil_status_distribution: civilStatusDistribution
+      },
+      meta: {
+        total_population: totalPopulation,
+        valid_distributions: valid,
+        mismatches
       }
     });
   } catch (error) {
@@ -1017,21 +1126,92 @@ router.post('/officials', authenticateToken, async (req, res) => {
 // Generate Certificate of Employment PDF using PDFKit
 router.post('/certificate-of-employment/generate-pdf', optionalAuth, async (req, res) => {
   try {
+    const path = require('path');
+    const fs = require('fs');
     const data = req.body;
 
-    // Log the certificate generation
+    // Check for 6-month restriction
+    const residentName = data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''} ${data.suffix || ''}`.trim() : '';
+    if (residentName) {
+      const recentCertificate = await CertificateLog.checkRecentCertificate(residentName, 'Certificate of Employment', 6);
+      if (recentCertificate) {
+        const lastDate = new Date(recentCertificate.created_at);
+        const now = new Date();
+        const diffTime = Math.abs(now - lastDate);
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        const daysUntilEligible = 180 - diffDays;
+
+        return res.status(400).json({
+          success: false,
+          message: `A Certificate of Employment was already issued to ${residentName} on ${lastDate.toLocaleDateString()}. Residents can only request one certificate of this type every 6 months. Please wait ${daysUntilEligible} more days before requesting again.`
+        });
+      }
+    }
+
+    // Log the certificate generation to certificate_logs table
     try {
       await CertificateLog.create({
         resident_id: data.resident_id || null,
-        resident_name: data.full_name || `${data.first_name || ''} ${data.middle_name || ''} ${data.last_name || ''}`.trim(),
+        resident_name: residentName || 'Unknown',
         resident_address: data.address || 'Unknown',
         certificate_type: 'Certificate of Employment',
-        purpose: data.purpose || 'Unknown',
+        purpose: data.purpose || 'Certificate of Employment',
         generated_by: req.user ? req.user.username : 'System'
       });
     } catch (logError) {
       console.warn('Failed to log certificate generation:', logError);
       // Continue with PDF generation even if logging fails
+    }
+
+    // Save resident data to resident_details table if it doesn't already exist (without validation)
+    if (data.first_name && data.last_name && data.date_of_birth) {
+      try {
+        // Check if resident already exists
+        const existingResident = await ResidentDetails.checkDuplicate(
+          data.first_name,
+          data.last_name,
+          data.age || '',
+          data.date_of_birth
+        );
+
+        if (!existingResident) {
+          // Transform data to match resident_details schema
+          const residentData = {
+            first_name: data.first_name,
+            middle_name: data.middle_name || '',
+            last_name: data.last_name,
+            suffix: data.suffix || '',
+            full_name: data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''} ${data.suffix || ''}`.trim() : '',
+            address: data.address || '',
+            age: data.age || '',
+            civil_status: data.civil_status ? data.civil_status.charAt(0).toUpperCase() + data.civil_status.slice(1) : '',
+            date_of_birth: data.date_of_birth,
+            gender: data.gender ? data.gender.charAt(0).toUpperCase() + data.gender.slice(1) : '',
+            occupation: data.occupation || '',
+            citizenship: data.citizenship || 'Filipino',
+            religion: data.religion || 'Catholic',
+            contact_no: data.contact_no || '',
+            place_of_birth: data.place_of_birth || '',
+            province: data.province || 'Quezon City',
+            pwd: data.pwd === true || data.pwd === 'yes' || data.pwd === 'true',
+            tenant: data.tenant === true || data.tenant === 'yes' || data.tenant === 'true',
+            living_with_relative: data.living_with_relative === true || data.living_with_relative === 'yes' || data.living_with_relative === 'true',
+            registered_voter: data.registered_voter === true || data.registered_voter === 'yes' || data.registered_voter === 'true',
+            house_owner: data.house_owner === true || data.house_owner === 'yes' || data.house_owner === 'true',
+            kasambahay: data.kasambahay === true || data.kasambahay === 'yes' || data.kasambahay === 'true',
+            educational_attainment: data.educational_attainment || '',
+            employment_status: data.employment_status || '',
+            years_residing: data.years_residing || '',
+            certificate_type: 'Certificate of Employment',
+            purpose: data.purpose || 'Certificate of Employment'
+          };
+
+          await ResidentDetails.create(residentData);
+        }
+      } catch (residentError) {
+        console.warn('Failed to save resident data:', residentError);
+        // Continue with PDF generation even if resident saving fails
+      }
     }
 
     // Fetch officials data
@@ -1045,127 +1225,496 @@ router.post('/certificate-of-employment/generate-pdf', optionalAuth, async (req,
       console.warn('Failed to fetch officials for PDF, using defaults:', error);
     }
 
-    // Create PDF document
+    // Helper function to format date
+    const formatDate = (dateString) => {
+      if (!dateString) return '';
+      const date = new Date(dateString);
+      return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    };
+
+    // Helper function to get current date
+    const getCurrentDate = () => {
+      return new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    };
+
+    // Create PDF document - Letter size is 8.5 x 11 inches
     const doc = new PDFDocument({
-      size: 'Letter',
-      margins: { top: 50, bottom: 50, left: 50, right: 50 }
+      size: 'A4',
+      margins: { top: 40, bottom: 40, left: 40, right: 40 }
     });
 
     // Set response headers
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="certificate-of-employment-${Date.now()}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="certification-${Date.now()}.pdf"`);
 
     // Pipe PDF to response
     doc.pipe(res);
 
-    // Set font
-    doc.font('Times-Roman');
+    // Constants
+    const PAGE_WIDTH = 8.5 * 72; // 612 points
+    const PAGE_HEIGHT = 11 * 72; // 792 points
+    const MARGIN = 40;
+    const CONTENT_WIDTH = PAGE_WIDTH - (MARGIN * 2);
 
-    // Draw header
-    const centerX = doc.page.width / 2;
-    doc.fontSize(13).text('REPUBLIKA NG PILIPINAS', 0, 50, { align: 'center' });
-    doc.fontSize(13).text('Lungsod Quezon', 0, 70, { align: 'center' });
-    doc.fontSize(13).text('Tanggapan ng Sangguniang Barangay', 0, 90, { align: 'center' });
-    doc.fontSize(16).text('BARANGAY KALUSUGAN', 0, 110, { align: 'center' });
-    doc.fontSize(10).text('Area 21, District IV, Quezon City', 0, 130, { align: 'center' });
-    doc.fontSize(10).text('☎ 252-96-21', 0, 145, { align: 'center' });
-    doc.fontSize(10).text('Email: kalusugan2014@gmail.com', 0, 160, { align: 'center' });
+    let yPos = MARGIN;
 
-    // Draw horizontal line
-    doc.moveTo(50, 180).lineTo(562, 180).stroke();
+    // ===== HEADER SECTION =====
+    const headerY = yPos;
 
-    // Title
-    doc.fontSize(16).text('C E R T I F I C A T I O N', 0, 200, { align: 'center', underline: true });
+    // LEFT LOGO - Kalusugan seal
+    const leftLogoSize = 70;
+    const leftLogoX = MARGIN + 10;
+    const leftLogoY = headerY;
+    
+    try {
+      const kalusuganhLogoPath = path.join(__dirname, 'images/kalusugan.png');
+      if (fs.existsSync(kalusuganhLogoPath)) {
+        doc.image(kalusuganhLogoPath, leftLogoX, leftLogoY, { 
+          width: leftLogoSize, 
+          height: leftLogoSize
+        });
+      }
+    } catch (error) {
+      console.warn('Failed to load kalusugan logo:', error);
+    }
 
-    // Body content
-    doc.fontSize(12).text('To Whom It May Concern:', 50, 230, { italic: true });
+    // CENTER TEXT
+    const centerTextX = 160;
+    const centerTextY = headerY + 5;
 
-    const bodyText = `This is to certify that below name is a bonafide resident of this Barangay and who is personally known to me to be a law – abiding citizen and of good moral character. That of my own personal knowledge, he / she has not committed, nor been involved in any kind of unlawful activities in this Barangay.`;
-    doc.fontSize(12).text(bodyText, 50, 250, { align: 'justify', width: 512 });
+    doc.fontSize(8)
+       .fillColor('#666666')
+       .font('Times-Roman')
+       .text('Republika ng Pilipinas', centerTextX, centerTextY, { width: 240, align: 'center' });
 
-    // Information fields
-    let yPos = 320;
+    doc.fontSize(9)
+       .fillColor('#DC2626')
+       .font('Times-Bold')
+       .text('Tanggapan ng Sangguniang Barangay', centerTextX, centerTextY + 12, { width: 240, align: 'center' });
+
+    doc.fontSize(11)
+       .fillColor('#2563EB')
+       .font('Times-Bold')
+       .text('BARANGAY KALUSUGAN', centerTextX, centerTextY + 26, { width: 240, align: 'center' });
+
+    doc.fontSize(7)
+       .fillColor('#666666')
+       .font('Times-Roman')
+       .text('Area 21, District IV, Quezon City', centerTextX, centerTextY + 42, { width: 240, align: 'center' });
+
+    doc.fontSize(7)
+       .text('☎ 252-96-21', centerTextX, centerTextY + 53, { width: 240, align: 'center' });
+
+    doc.fontSize(7)
+       .fillColor('#2563EB')
+       .text('Email: kalusugan2014@gmail.com', centerTextX, centerTextY + 64, { width: 240, align: 'center' });
+
+    // MIDDLE LOGO - BGP (Bagong Pilipinas)
+    const middleLogoWidth = 60;
+    const middleLogoHeight = 55;
+    const middleLogoX = 420;
+    const middleLogoY = headerY + 8;
+    
+    try {
+      const bgpLogoPath = path.join(__dirname, 'images/bgp.png');
+      if (fs.existsSync(bgpLogoPath)) {
+        doc.image(bgpLogoPath, middleLogoX, middleLogoY, { 
+          width: middleLogoWidth, 
+          height: middleLogoHeight
+        });
+      }
+    } catch (error) {
+      console.warn('Failed to load BGP logo:', error);
+    }
+
+    // RIGHT LOGO - QC
+    const rightLogoWidth = 60;
+    const rightLogoHeight = 65;
+    const rightLogoX = 500;
+    const rightLogoY = headerY + 5;
+    
+    try {
+      const qcLogoPath = path.join(__dirname, 'images/qc.png');
+      if (fs.existsSync(qcLogoPath)) {
+        doc.image(qcLogoPath, rightLogoX, rightLogoY, { 
+          width: rightLogoWidth, 
+          height: rightLogoHeight
+        });
+      }
+    } catch (error) {
+      console.warn('Failed to load QC logo:', error);
+    }
+
+    yPos = headerY + 80;
+
+    // Horizontal line after header
+    doc.strokeColor('#000000')
+       .lineWidth(1.5)
+       .moveTo(MARGIN, yPos)
+       .lineTo(PAGE_WIDTH - MARGIN, yPos)
+       .stroke();
+
+    yPos += 15;
+
+    // ===== CERTIFICATION TITLE =====
+    doc.fontSize(14)
+       .fillColor('#000000')
+       .font('Times-Bold')
+       .text('C E R T I F I C A T I O N', MARGIN, yPos, { 
+         width: CONTENT_WIDTH, 
+         align: 'center',
+         underline: true 
+       });
+
+    yPos += 30;
+
+    // ===== BODY CONTENT =====
+    doc.fontSize(10)
+       .fillColor('#000000')
+       .font('Times-Bold')
+       .text('To Whom It May Concern:', MARGIN, yPos);
+
+    yPos += 18;
+
+    // Main body paragraph
+    const bodyText = 'This is to certify that below name is a bonafide resident of this Barangay and who is personally known to me to be a law – abiding citizen and of good moral character. That of my own personal knowledge, ';
+    
+    doc.fontSize(10)
+       .font('Times-Roman')
+       .text(bodyText, MARGIN, yPos, { 
+         width: CONTENT_WIDTH, 
+         align: 'justify',
+         continued: true 
+       })
+       .font('Times-Bold')
+       .text('he / she', { continued: true })
+       .font('Times-Roman')
+       .text(' has not committed, nor been involved in any kind of unlawful activities in this Barangay.', { 
+         align: 'justify',
+         width: CONTENT_WIDTH
+       });
+
+    yPos += 45;
+
+    // ===== INFORMATION FIELDS =====
+    const fullName = data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''} ${data.suffix || ''}`.trim() : '';
+    const birthdayAge = data.date_of_birth ? `${formatDate(data.date_of_birth)} / ${data.age || ''}` : '';
+    const civilStatus = data.civil_status ? data.civil_status.charAt(0).toUpperCase() + data.civil_status.slice(1) : '';
+    const address = data.address || '';
+
     const fields = [
-      { label: 'Name:', value: data.full_name || `${data.first_name || ''} ${data.middle_name || ''} ${data.last_name || ''}` },
-      { label: 'Birthday/Age:', value: data.date_of_birth ? `${new Date(data.date_of_birth).toLocaleDateString()} / ${data.age || ''}` : '' },
-      { label: 'Civil Status:', value: data.civil_status || '' },
-      { label: 'Address:', value: data.address || '' }
+      { label: 'Name:', value: fullName },
+      { label: 'Birthday/Age:', value: birthdayAge },
+      { label: 'Civil Status:', value: civilStatus },
+      { label: 'Address:', value: address }
     ];
 
     fields.forEach(field => {
-      doc.fontSize(12).font('Times-Bold').text(field.label, 50, yPos);
-      doc.fontSize(12).font('Times-Roman').text(field.value, 150, yPos);
-      yPos += 25;
+      doc.fontSize(10)
+         .font('Times-Bold')
+         .fillColor('#000000')
+         .text(field.label, MARGIN, yPos, { width: 90 });
+      
+      // Draw underline
+      doc.moveTo(MARGIN + 95, yPos + 12)
+         .lineTo(PAGE_WIDTH - MARGIN, yPos + 12)
+         .stroke();
+
+      if (field.value) {
+        doc.font('Times-Roman')
+           .text(field.value, MARGIN + 100, yPos);
+      }
+
+      yPos += 18;
     });
 
-    // Purpose section
-    doc.fontSize(11).text('This certification is being issued upon the request of the above – named applicant for:', 50, yPos, { align: 'justify', width: 512 });
+    yPos += 5;
+
+    // Request statement
+    doc.fontSize(9)
+       .font('Times-Roman')
+       .text('This certification is being issued upon the request of the above – named applicant for:', MARGIN, yPos, { width: CONTENT_WIDTH });
+
+    yPos += 16;
+
+    // ===== CHECKBOXES =====
+    // Checkbox 1: EMPLOYMENT
+    const isEmploymentChecked = data.selectedCheckboxes && data.selectedCheckboxes.employment;
+    doc.rect(MARGIN, yPos, 10, 10).stroke();
+    if (isEmploymentChecked) {
+      doc.fontSize(9).text('✓', MARGIN + 2, yPos);
+    }
+    doc.fontSize(9)
+       .font('Times-Bold')
+       .fillColor('#000000')
+       .text('EMPLOYMENT ', MARGIN + 16, yPos, { continued: true })
+       .font('Times-Roman')
+       .text('( Local / Abroad )');
+    
+    yPos += 14;
+
+    // Checkbox 2: PWD/SENIOR/SOLO PARENT
+    const isPwdChecked = data.selectedCheckboxes && data.selectedCheckboxes.pwd;
+    doc.rect(MARGIN, yPos, 10, 10).stroke();
+    if (isPwdChecked) {
+      doc.fontSize(9).text('✓', MARGIN + 2, yPos);
+    }
+    doc.fontSize(9)
+       .font('Times-Roman')
+       .text('Application for ( ', MARGIN + 16, yPos, { continued: true })
+       .font('Times-Bold')
+       .text('NEW / RENEWAL', { continued: true })
+       .font('Times-Roman')
+       .text(' ) of ', { continued: true })
+       .font('Times-Bold')
+       .text('PWD ID / SENIOR CITIZEN ID / SOLO PARENT ID');
+    
+    yPos += 14;
+
+    // Checkbox 3: PHILHEALTH
+    const isPhilhealthChecked = data.selectedCheckboxes && data.selectedCheckboxes.philhealth;
+    doc.rect(MARGIN, yPos, 10, 10).stroke();
+    if (isPhilhealthChecked) {
+      doc.fontSize(9).text('✓', MARGIN + 2, yPos);
+    }
+    doc.fontSize(9)
+       .font('Times-Bold')
+       .text('PHILHEALTH / OPEN BANK ACCOUNT / POSTAL ID / T.I.N.', MARGIN + 16, yPos);
+    
+    yPos += 14;
+
+    // Checkbox 4: OTHERS
+    const isOthersChecked = data.selectedCheckboxes && data.selectedCheckboxes.others;
+    doc.rect(MARGIN, yPos, 10, 10).stroke();
+    if (isOthersChecked) {
+      doc.fontSize(9).text('✓', MARGIN + 2, yPos);
+    }
+    doc.fontSize(9)
+       .font('Times-Bold')
+       .text('OTHERS:', MARGIN + 16, yPos);
+    
+    // Draw underline for others
+    doc.moveTo(MARGIN + 60, yPos + 11)
+       .lineTo(PAGE_WIDTH - MARGIN, yPos + 11)
+       .stroke();
+    
+    yPos += 14;
+
+    yPos += 8;
+
+    // Horizontal line
+    doc.moveTo(MARGIN, yPos)
+       .lineTo(PAGE_WIDTH - MARGIN, yPos)
+       .stroke();
+
+    yPos += 12;
+
+    // ===== DATE ISSUED SECTION =====
+    doc.fontSize(9)
+       .font('Times-Bold')
+       .text('Date Issued:', MARGIN, yPos, { width: 70 });
+    
+    doc.moveTo(MARGIN + 75, yPos + 11)
+       .lineTo(MARGIN + 250, yPos + 11)
+       .stroke();
+
+    doc.font('Times-Roman')
+       .text(getCurrentDate(), MARGIN + 80, yPos);
+
+    doc.font('Times-Roman')
+       .fontSize(8)
+       .text('in Barangay Kalusugan, Quezon City', MARGIN + 260, yPos);
+
+    yPos += 18;
+
+    doc.fontSize(9)
+       .font('Times-Bold')
+       .text('Place Issued:', MARGIN, yPos, { width: 70 });
+    
+    doc.moveTo(MARGIN + 75, yPos + 11)
+       .lineTo(PAGE_WIDTH - MARGIN, yPos + 11)
+       .stroke();
+
+    doc.font('Times-Bold')
+       .text('Barangay Kalusugan, Quezon City', MARGIN + 80, yPos);
+
     yPos += 25;
 
-    // Checkboxes
-    const checkboxes = [
-      'EMPLOYMENT ( Local / Abroad )',
-      'Application for ( NEW / RENEWAL ) of PWD ID / SENIOR CITIZEN ID / SOLO PARENT ID',
-      'PHILHEALTH / OPEN BANK ACCOUNT / POSTAL ID / T.I.N.',
-      'OTHERS:'
+    // ===== SIGNATURE SECTION (Two Columns) =====
+    const leftColX = MARGIN;
+    const rightColX = PAGE_WIDTH / 2 + 10;
+    const colWidth = (CONTENT_WIDTH / 2) - 20;
+
+    // LEFT COLUMN
+    let leftY = yPos;
+
+    doc.fontSize(9)
+       .font('Times-Bold')
+       .text('Signed FOR and BY the approval of P/B ROCKY', leftColX, leftY, { width: colWidth });
+
+    leftY += 12;
+
+    doc.text('DELA CRUZ RABANAL', leftColX, leftY, { width: colWidth });
+
+    leftY += 10;
+
+    doc.fontSize(7)
+       .font('Times-Roman')
+       .text('(In case the Punong Barangay is unavailable)', leftColX, leftY, { width: colWidth });
+
+    leftY += 20;
+
+    // Kagawad signature line
+    doc.fontSize(9)
+       .font('Times-Bold')
+       .text('HON.', leftColX, leftY);
+
+    doc.moveTo(leftColX, leftY + 18)
+       .lineTo(leftColX + colWidth - 20, leftY + 18)
+       .stroke();
+
+    leftY += 22;
+
+    doc.fontSize(8)
+       .font('Times-Roman')
+       .text('Kagawad, Officer-On-Duty', leftColX, leftY);
+
+    leftY += 18;
+
+    // Thumb mark
+    doc.fontSize(7)
+       .font('Times-Roman')
+       .text('(Applicant Right Thumb Mark)', leftColX, leftY);
+
+    leftY += 10;
+
+    doc.rect(leftColX, leftY, 70, 85)
+       .stroke();
+
+    leftY += 90;
+
+    // Received by
+    doc.fontSize(8)
+       .font('Times-Bold')
+       .text('Received by:', leftColX, leftY);
+
+    doc.moveTo(leftColX + 65, leftY + 11)
+       .lineTo(leftColX + colWidth - 20, leftY + 11)
+       .stroke();
+
+    leftY += 16;
+
+    doc.fontSize(8)
+       .font('Times-Bold')
+       .text('Date:', leftColX, leftY);
+
+    doc.moveTo(leftColX + 30, leftY + 11)
+       .lineTo(leftColX + colWidth - 20, leftY + 11)
+       .stroke();
+
+    // RIGHT COLUMN - Punong Barangay Signature
+    let rightY = yPos + 70;
+
+    // Signature line
+    doc.moveTo(rightColX + 40, rightY)
+       .lineTo(rightColX + colWidth - 40, rightY)
+       .lineWidth(2)
+       .stroke();
+
+    rightY += 8;
+
+    // Official name
+    doc.fontSize(10)
+       .font('Times-Bold')
+       .fillColor('#000000')
+       .text(officialsMap[1]?.name || 'HON. ROCKY DC. RABANAL', rightColX, rightY, { width: colWidth, align: 'center' });
+
+    rightY += 14;
+
+    // Position
+    doc.fontSize(9)
+       .font('Times-Roman')
+       .text('Punong Barangay', rightColX, rightY, { width: colWidth, align: 'center' });
+
+    rightY += 20;
+
+    // Logo watermark in signature area
+    try {
+      const sealPath = path.join(__dirname, '../public/images/kalusugan.png');
+      if (fs.existsSync(sealPath)) {
+        doc.save();
+        doc.opacity(0.3);
+        const sealSize = 90;
+        const sealX = rightColX + (colWidth - sealSize) / 2;
+        doc.image(sealPath, sealX, rightY, { 
+          width: sealSize, 
+          height: sealSize 
+        });
+        doc.restore();
+      }
+    } catch (error) {
+      console.warn('Failed to load signature seal:', error);
+    }
+
+    // ===== OFFICIALS DIRECTORY (Bottom) =====
+    yPos = PAGE_HEIGHT - 120;
+
+    // Top border line
+    doc.strokeColor('#000000')
+       .lineWidth(1.5)
+       .moveTo(MARGIN, yPos)
+       .lineTo(PAGE_WIDTH - MARGIN, yPos)
+       .stroke();
+
+    yPos += 8;
+
+    // Officials grid (4 columns, 3 rows)
+    const officials = [
+      { name: 'HON. ROCKY DC. RABANAL', position: 'Punong Barangay' },
+      { name: 'Kgd. Roderick M. Hara', position: 'Committee On Livelihood Cooperative, Industry, And Senior Citizens Affairs' },
+      { name: 'Kgd. Christopher C. Serrano', position: 'Committee On Drug Abuse, Peace And Order, Public Welfare And Safety' },
+      { name: 'Kgd. Margaret Lyra Maruzzo', position: 'Committee on Health, Education, Gender and Development, And Family Affairs' },
+      { name: 'Kgd. Ferdison D. Barbon', position: 'Committee On Ethics and Good Government, Human Rights Advocacy And Justice' },
+      { name: 'Kgd. Elissa R. Payumo', position: 'Committee On Infrastructure, Urban Poor, Public Service, Transportation, And Communication' },
+      { name: 'Kgd. Robin C. Porlaje', position: 'Committee On Appropriations, Budget Finance, Ways And Means' },
+      { name: 'Kgd. Reynaldo SJ. Seva', position: 'Committee On Sanitation And Beautification, Waste Management, And Environmental' },
+      { name: 'Corazon L. Prado', position: 'Secretary' },
+      { name: 'Fritzie F. Ulpindo', position: 'Treasurer' },
+      { name: 'Elmer Z. Pinca', position: 'BPSO Ex-O' },
+      { name: 'John Vincent D. Aliado', position: 'SK Chairman' }
     ];
 
-    checkboxes.forEach((checkbox, index) => {
-      doc.rect(50, yPos + 5, 12, 12).stroke();
-      doc.fontSize(11).text(checkbox, 70, yPos);
-      yPos += 20;
-    });
+    const numCols = 4;
+    const officialColWidth = CONTENT_WIDTH / numCols;
+    let officialIndex = 0;
 
-    // Draw horizontal line
-    doc.moveTo(50, yPos).lineTo(562, yPos).stroke();
-    yPos += 10;
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < numCols; col++) {
+        if (officialIndex < officials.length) {
+          const official = officials[officialIndex];
+          const xOffset = MARGIN + (col * officialColWidth);
+          const yOffset = yPos + (row * 32);
 
-    // Date issued section
-    doc.fontSize(11).font('Times-Bold').text('Date Issued:', 50, yPos);
-    doc.rect(150, yPos, 200, 15).stroke();
-    doc.fontSize(10).text('in Barangay Kalusugan, Quezon City', 360, yPos + 5);
-    yPos += 30;
+          doc.fontSize(7)
+             .fillColor('#2563EB')
+             .font('Times-Bold')
+             .text(official.name, xOffset, yOffset, { width: officialColWidth - 8 });
 
-    doc.fontSize(11).font('Times-Bold').text('Place Issued:', 50, yPos);
-    doc.rect(150, yPos, 200, 15).stroke();
-    doc.fontSize(10).text('Barangay Kalusugan, Quezon City', 360, yPos + 5);
-    yPos += 40;
+          doc.fontSize(6)
+             .fillColor('#000000')
+             .font('Times-Roman')
+             .text(official.position, xOffset, yOffset + 9, { width: officialColWidth - 8 });
 
-    // Signature area
-    doc.fontSize(12).text('Signed FOR and BY the approval of P/B ROCKY DELA CRUZ RABANAL', 50, yPos, { italic: true });
-    doc.fontSize(10).text('(In case the Punong Barangay is unavailable)', 50, yPos + 15);
-    yPos += 50;
-
-    doc.fontSize(12).font('Times-Bold').text('HON.', 50, yPos);
-    doc.rect(100, yPos - 5, 200, 20).stroke();
-    doc.fontSize(12).text('Kagawad, Officer-On-Duty', 50, yPos + 25);
-
-    // Right side signature
-    doc.fontSize(10).text('(Applicant Right Thumb Mark)', 350, yPos - 10);
-    doc.rect(350, yPos, 150, 50).stroke();
-    doc.fontSize(11).font('Times-Bold').text('Received by:', 350, yPos + 60);
-    doc.rect(450, yPos + 60, 100, 15).stroke();
-    doc.fontSize(11).font('Times-Bold').text('Date:', 350, yPos + 85);
-    doc.rect(400, yPos + 85, 150, 15).stroke();
-
-    // Punong Barangay signature
-    yPos += 120;
-    doc.fontSize(13).font('Times-Bold').text(officialsMap[1]?.name || 'HON. ROCKY DELA CRUZ RABANAL', 0, yPos, { align: 'center' });
-    doc.fontSize(12).font('Times-Bold').text('Punong Barangay', 0, yPos + 20, { align: 'center' });
-
-    // Footer with officials
-    yPos += 60;
-    doc.moveTo(50, yPos).lineTo(562, yPos).stroke();
-    yPos += 10;
-
-    const footerText = 'Not Valid Without Official Barangay Seal';
-    doc.fontSize(10).font('Times-Bold').text(footerText, 0, yPos, { align: 'right' });
+          officialIndex++;
+        }
+      }
+    }
 
     // End PDF
     doc.end();
 
   } catch (error) {
-    console.error('Certificate of Employment PDF generation error:', error);
+    console.error('Certification PDF generation error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to generate PDF'
@@ -1180,11 +1729,29 @@ router.post('/certificate-of-indigency/generate-pdf', optionalAuth, async (req, 
     const fs = require('fs');
     const data = req.body;
 
+    // Check for 6-month restriction
+    const residentName = data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''} ${data.suffix || ''}`.trim() : '';
+    if (residentName) {
+      const recentCertificate = await CertificateLog.checkRecentCertificate(residentName, 'Certificate of Indigency', 6);
+      if (recentCertificate) {
+        const lastDate = new Date(recentCertificate.created_at);
+        const now = new Date();
+        const diffTime = Math.abs(now - lastDate);
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        const daysUntilEligible = 180 - diffDays;
+
+        return res.status(400).json({
+          success: false,
+          message: `A Certificate of Indigency was already issued to ${residentName} on ${lastDate.toLocaleDateString()}. Residents can only request one certificate of this type every 6 months. Please wait ${daysUntilEligible} more days before requesting again.`
+        });
+      }
+    }
+
     // Log the certificate generation
     try {
       await CertificateLog.create({
         resident_id: data.resident_id || null,
-        resident_name: data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''} ${data.suffix || ''}`.trim() : 'Unknown',
+        resident_name: residentName || 'Unknown',
         resident_address: data.address || 'Unknown',
         certificate_type: 'Certificate of Indigency',
         purpose: data.purpose || 'Unknown',
@@ -1247,7 +1814,7 @@ router.post('/certificate-of-indigency/generate-pdf', optionalAuth, async (req, 
     const leftLogoY = headerY + 10;
     
     try {
-      const kalusuganhLogoPath = path.join(__dirname, './images/kalusugan.png');
+      const kalusuganhLogoPath = path.join(__dirname, 'images/kalusugan.png');
       if (fs.existsSync(kalusuganhLogoPath)) {
         doc.image(kalusuganhLogoPath, leftLogoX, leftLogoY, { 
           width: leftLogoSize, 
@@ -1297,7 +1864,7 @@ router.post('/certificate-of-indigency/generate-pdf', optionalAuth, async (req, 
     const middleLogoY = headerY + 15;
     
     try {
-      const bgpLogoPath = path.join(__dirname, './images/bgp.png');
+      const bgpLogoPath = path.join(__dirname, 'images/bgp.png');
       if (fs.existsSync(bgpLogoPath)) {
         doc.image(bgpLogoPath, middleLogoX, middleLogoY, { 
           width: middleLogoWidth, 
@@ -1316,7 +1883,7 @@ router.post('/certificate-of-indigency/generate-pdf', optionalAuth, async (req, 
     const rightLogoY = headerY + 10;
     
     try {
-      const qcLogoPath = path.join(__dirname, './images/qc.png');
+      const qcLogoPath = path.join(__dirname, 'images/qc.png');
       if (fs.existsSync(qcLogoPath)) {
         doc.image(qcLogoPath, rightLogoX, rightLogoY, { 
           width: rightLogoWidth, 
@@ -1574,21 +2141,92 @@ router.post('/certificate-of-indigency/generate-pdf', optionalAuth, async (req, 
 // Generate Residency Certificate PDF using PDFKit
 router.post('/residency/generate-pdf', optionalAuth, async (req, res) => {
   try {
+    const path = require('path');
+    const fs = require('fs');
     const data = req.body;
 
-    // Log the certificate generation
+    // Check for 6-month restriction
+    const residentName = data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''}`.trim() : '';
+    if (residentName) {
+      const recentCertificate = await CertificateLog.checkRecentCertificate(residentName, 'Certificate of Residency', 6);
+      if (recentCertificate) {
+        const lastDate = new Date(recentCertificate.created_at);
+        const now = new Date();
+        const diffTime = Math.abs(now - lastDate);
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        const daysUntilEligible = 180 - diffDays;
+
+        return res.status(400).json({
+          success: false,
+          message: `A Certificate of Residency was already issued to ${residentName} on ${lastDate.toLocaleDateString()}. Residents can only request one certificate of this type every 6 months. Please wait ${daysUntilEligible} more days before requesting again.`
+        });
+      }
+    }
+
+    // Log the certificate generation to certificate_logs table
     try {
       await CertificateLog.create({
         resident_id: data.resident_id || null,
-        resident_name: data.full_name || `${data.first_name || ''} ${data.middle_name || ''} ${data.last_name || ''}`.trim(),
+        resident_name: residentName || 'Unknown',
         resident_address: data.address || 'Unknown',
         certificate_type: 'Certificate of Residency',
-        purpose: data.purpose || 'Unknown',
+        purpose: data.purpose || 'Certificate of Residency',
         generated_by: req.user ? req.user.username : 'System'
       });
     } catch (logError) {
       console.warn('Failed to log certificate generation:', logError);
       // Continue with PDF generation even if logging fails
+    }
+
+    // Save resident data to resident_details table if it doesn't already exist (without validation)
+    if (data.first_name && data.last_name && data.date_of_birth) {
+      try {
+        // Check if resident already exists
+        const existingResident = await ResidentDetails.checkDuplicate(
+          data.first_name,
+          data.last_name,
+          data.age || '',
+          data.date_of_birth
+        );
+
+        if (!existingResident) {
+          // Transform data to match resident_details schema
+          const residentData = {
+            first_name: data.first_name,
+            middle_name: data.middle_name || '',
+            last_name: data.last_name,
+            suffix: data.suffix || '',
+            full_name: data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''} ${data.suffix || ''}`.trim() : '',
+            address: data.address || '',
+            age: data.age || '',
+            civil_status: data.civil_status ? data.civil_status.charAt(0).toUpperCase() + data.civil_status.slice(1) : '',
+            date_of_birth: data.date_of_birth,
+            gender: data.gender ? data.gender.charAt(0).toUpperCase() + data.gender.slice(1) : '',
+            occupation: data.occupation || '',
+            citizenship: data.citizenship || 'Filipino',
+            religion: data.religion || 'Catholic',
+            contact_no: data.contact_no || '',
+            place_of_birth: data.place_of_birth || '',
+            province: data.province || 'Quezon City',
+            pwd: data.pwd === true || data.pwd === 'yes' || data.pwd === 'true',
+            tenant: data.tenant === true || data.tenant === 'yes' || data.tenant === 'true',
+            living_with_relative: data.living_with_relative === true || data.living_with_relative === 'yes' || data.living_with_relative === 'true',
+            registered_voter: data.registered_voter === true || data.registered_voter === 'yes' || data.registered_voter === 'true',
+            house_owner: data.house_owner === true || data.house_owner === 'yes' || data.house_owner === 'true',
+            kasambahay: data.kasambahay === true || data.kasambahay === 'yes' || data.kasambahay === 'true',
+            educational_attainment: data.educational_attainment || '',
+            employment_status: data.employment_status || '',
+            years_residing: data.years_residing || '',
+            certificate_type: 'Certificate of Residency',
+            purpose: data.purpose || 'Certificate of Residency'
+          };
+
+          await ResidentDetails.create(residentData);
+        }
+      } catch (residentError) {
+        console.warn('Failed to save resident data:', residentError);
+        // Continue with PDF generation even if resident saving fails
+      }
     }
 
     // Fetch officials data
@@ -1602,127 +2240,468 @@ router.post('/residency/generate-pdf', optionalAuth, async (req, res) => {
       console.warn('Failed to fetch officials for PDF, using defaults:', error);
     }
 
-    // Create PDF document
+    // Helper function to format date
+    const formatDate = (dateString) => {
+      if (!dateString) return '';
+      const date = new Date(dateString);
+      return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    };
+
+    // Helper function to get current date
+    const getCurrentDate = () => {
+      return new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    };
+
+    // Helper function to get day of month
+    const getDayOfMonth = () => {
+      const date = new Date();
+      return date.getDate();
+    };
+
+    // Helper function to get month and year
+    const getMonthYear = () => {
+      const date = new Date();
+      return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    };
+
+    // Create PDF document - A4 size
     const doc = new PDFDocument({
-      size: 'Letter',
-      margins: { top: 50, bottom: 50, left: 50, right: 50 }
+      size: 'A4',
+      margins: { top: 40, bottom: 40, left: 40, right: 40 }
     });
 
     // Set response headers
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="residency-certificate-${Date.now()}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="certificate-of-residency-${Date.now()}.pdf"`);
 
     // Pipe PDF to response
     doc.pipe(res);
 
-    // Set font
-    doc.font('Times-Roman');
+    // Constants for A4 size
+    const PAGE_WIDTH = 595.28; // A4 width in points
+    const PAGE_HEIGHT = 841.89; // A4 height in points
+    const MARGIN = 40;
+    const CONTENT_WIDTH = PAGE_WIDTH - (MARGIN * 2);
 
-    // Draw header
-    const centerX = doc.page.width / 2;
-    doc.fontSize(13).text('REPUBLIKA NG PILIPINAS', 0, 50, { align: 'center' });
-    doc.fontSize(13).text('Lungsod Quezon', 0, 70, { align: 'center' });
-    doc.fontSize(13).text('Tanggapan ng Sangguniang Barangay', 0, 90, { align: 'center' });
-    doc.fontSize(16).text('BARANGAY KALUSUGAN', 0, 110, { align: 'center' });
-    doc.fontSize(10).text('Area 21, District IV, Quezon City', 0, 130, { align: 'center' });
-    doc.fontSize(10).text('☎ 252-96-21', 0, 145, { align: 'center' });
-    doc.fontSize(10).text('Email: kalusugan2014@gmail.com', 0, 160, { align: 'center' });
+    let yPos = MARGIN;
 
-    // Draw horizontal line
-    doc.moveTo(50, 180).lineTo(562, 180).stroke();
+    // ===== HEADER SECTION =====
+    const headerY = yPos;
 
-    // Title
-    doc.fontSize(16).text('C E R T I F I C A T I O N', 0, 200, { align: 'center', underline: true });
+    // LEFT LOGO - Kalusugan seal (151px)
+    const leftLogoSize = 70;
+    const leftLogoX = MARGIN + 10;
+    const leftLogoY = headerY;
+    
+    try {
+      const kalusuganhLogoPath = path.join(__dirname, '../public/images/kalusugan.png');
+      if (fs.existsSync(kalusuganhLogoPath)) {
+        doc.image(kalusuganhLogoPath, leftLogoX, leftLogoY, { 
+          width: leftLogoSize, 
+          height: leftLogoSize
+        });
+      }
+    } catch (error) {
+      console.warn('Failed to load kalusugan logo:', error);
+    }
 
-    // Body content
-    doc.fontSize(12).text('To Whom It May Concern:', 50, 230, { italic: true });
+    // CENTER TEXT
+    const centerTextX = 150;
+    const centerTextY = headerY + 5;
 
-    const bodyText = `This is to certify that below name is a bonafide resident of this Barangay and who is personally known to me to be a law – abiding citizen and of good moral character. That of my own personal knowledge, he / she has not committed, nor been involved in any kind of unlawful activities in this Barangay.`;
-    doc.fontSize(12).text(bodyText, 50, 250, { align: 'justify', width: 512 });
+    doc.fontSize(8)
+       .fillColor('#666666')
+       .font('Times-Roman')
+       .text('Republika ng Pilipinas', centerTextX, centerTextY, { width: 240, align: 'center' });
 
-    // Information fields
-    let yPos = 320;
-    const fields = [
-      { label: 'Name:', value: data.full_name || `${data.first_name || ''} ${data.middle_name || ''} ${data.last_name || ''}` },
-      { label: 'Birthday/Age:', value: data.date_of_birth ? `${new Date(data.date_of_birth).toLocaleDateString()} / ${data.age || ''}` : '' },
-      { label: 'Civil Status:', value: data.civil_status || '' },
-      { label: 'Address:', value: data.address || '' }
-    ];
+    doc.fontSize(9)
+       .fillColor('#DC2626')
+       .font('Times-Bold')
+       .text('Tanggapan ng Sangguniang Barangay', centerTextX, centerTextY + 12, { width: 240, align: 'center' });
 
-    fields.forEach(field => {
-      doc.fontSize(12).font('Times-Bold').text(field.label, 50, yPos);
-      doc.fontSize(12).font('Times-Roman').text(field.value, 150, yPos);
-      yPos += 25;
-    });
+    doc.fontSize(11)
+       .fillColor('#2563EB')
+       .font('Times-Bold')
+       .text('BARANGAY KALUSUGAN', centerTextX, centerTextY + 26, { width: 240, align: 'center' });
 
-    // Purpose section
-    doc.fontSize(11).text('This certification is being issued upon the request of the above – named applicant for:', 50, yPos, { align: 'justify', width: 512 });
-    yPos += 25;
+    doc.fontSize(7)
+       .fillColor('#666666')
+       .font('Times-Roman')
+       .text('Area 21, District IV, Quezon City', centerTextX, centerTextY + 42, { width: 240, align: 'center' });
 
-    // Checkboxes
-    const checkboxes = [
-      'EMPLOYMENT ( Local / Abroad )',
-      'Application for ( NEW / RENEWAL ) of PWD ID / SENIOR CITIZEN ID / SOLO PARENT ID',
-      'PHILHEALTH / OPEN BANK ACCOUNT / POSTAL ID / T.I.N.',
-      'OTHERS:'
-    ];
+    doc.fontSize(7)
+       .text('☎ 252-96-21', centerTextX, centerTextY + 53, { width: 240, align: 'center' });
 
-    checkboxes.forEach((checkbox, index) => {
-      doc.rect(50, yPos + 5, 12, 12).stroke();
-      doc.fontSize(11).text(checkbox, 70, yPos);
-      yPos += 20;
-    });
+    doc.fontSize(7)
+       .fillColor('#2563EB')
+       .text('Email: kalusugan2014@gmail.com', centerTextX, centerTextY + 64, { width: 240, align: 'center' });
 
-    // Draw horizontal line
-    doc.moveTo(50, yPos).lineTo(562, yPos).stroke();
-    yPos += 10;
+    // MIDDLE LOGO - BGP (181px x 150px)
+    const middleLogoWidth = 60;
+    const middleLogoHeight = 55;
+    const middleLogoX = 410;
+    const middleLogoY = headerY + 8;
+    
+    try {
+      const bgpLogoPath = path.join(__dirname, '../public/images/bgp.png');
+      if (fs.existsSync(bgpLogoPath)) {
+        doc.image(bgpLogoPath, middleLogoX, middleLogoY, { 
+          width: middleLogoWidth, 
+          height: middleLogoHeight
+        });
+      }
+    } catch (error) {
+      console.warn('Failed to load BGP logo:', error);
+    }
 
-    // Date issued section
-    doc.fontSize(11).font('Times-Bold').text('Date Issued:', 50, yPos);
-    doc.rect(150, yPos, 200, 15).stroke();
-    doc.fontSize(10).text('in Barangay Kalusugan, Quezon City', 360, yPos + 5);
+    // RIGHT LOGO - QC (181px x 180px)
+    const rightLogoWidth = 60;
+    const rightLogoHeight = 65;
+    const rightLogoX = 490;
+    const rightLogoY = headerY + 5;
+    
+    try {
+      const qcLogoPath = path.join(__dirname, '../public/images/qc.png');
+      if (fs.existsSync(qcLogoPath)) {
+        doc.image(qcLogoPath, rightLogoX, rightLogoY, { 
+          width: rightLogoWidth, 
+          height: rightLogoHeight
+        });
+      }
+    } catch (error) {
+      console.warn('Failed to load QC logo:', error);
+    }
+
+    yPos = headerY + 80;
+
+    // Horizontal line after header
+    doc.strokeColor('#374151')
+       .lineWidth(3)
+       .moveTo(MARGIN, yPos)
+       .lineTo(PAGE_WIDTH - MARGIN, yPos)
+       .stroke();
+
+    yPos += 15;
+
+    // ===== TITLE =====
+    doc.fontSize(16)
+       .fillColor('#000000')
+       .font('Times-Bold')
+       .text('CERTIFICATE OF RESIDENCY', MARGIN, yPos, { 
+         width: CONTENT_WIDTH, 
+         align: 'center'
+       });
+
     yPos += 30;
 
-    doc.fontSize(11).font('Times-Bold').text('Place Issued:', 50, yPos);
-    doc.rect(150, yPos, 200, 15).stroke();
-    doc.fontSize(10).text('Barangay Kalusugan, Quezon City', 360, yPos + 5);
-    yPos += 40;
+    // ===== BODY CONTENT =====
+    const contentMargin = MARGIN + 80; // px-20 equivalent
+    const contentWidth = CONTENT_WIDTH - 160;
 
-    // Signature area
-    doc.fontSize(12).text('Signed FOR and BY the approval of P/B ROCKY DELA CRUZ RABANAL', 50, yPos, { italic: true });
-    doc.fontSize(10).text('(In case the Punong Barangay is unavailable)', 50, yPos + 15);
+    doc.fontSize(12)
+       .fillColor('#000000')
+       .font('Times-Bold')
+       .text('TO WHOM IT MAY CONCERN:', contentMargin, yPos);
+
+    yPos += 20;
+
+    // Main paragraph with inline formatting
+    const fullName = data.first_name ? `${data.first_name} ${data.middle_name || ''} ${data.last_name || ''}`.trim().toUpperCase() : 'ANA TORRES GONZALES';
+    const birthDate = formatDate(data.date_of_birth) || 'MAY 11, 1989';
+    const civilStatus = data.civil_status ? data.civil_status.charAt(0).toUpperCase() + data.civil_status.slice(1) : 'Married';
+    const address = data.address || '121 Santos Lane, Quezon City';
+    const yearsResiding = data.years_residing || '1922';
+
+    const indentX = contentMargin + 30;
+    
+    doc.fontSize(12)
+       .font('Times-Roman')
+       .text('This is to certify that ', indentX, yPos, { continued: true, width: contentWidth - 30 })
+       .font('Times-Bold')
+       .text(fullName, { continued: true, underline: false })
+       .font('Times-Roman')
+       .text(', born on ', { continued: true })
+       .font('Times-Bold')
+       .text(birthDate, { continued: true, underline: true })
+       .font('Times-Roman')
+       .text(', ', { continued: true })
+       .font('Times-Bold')
+       .text(civilStatus, { continued: true, underline: true })
+       .font('Times-Roman')
+       .text(' is a ', { continued: true })
+       .font('Times-Bold')
+       .text('bonafide', { continued: true })
+       .font('Times-Roman')
+       .text(' resident of ', { continued: true })
+       .font('Times-Bold')
+       .text(address, { continued: true, underline: true })
+       .font('Times-Roman')
+       .text(' since ', { continued: true })
+       .font('Times-Bold')
+       .text(yearsResiding, { continued: true, underline: true })
+       .font('Times-Roman')
+       .text(' up to present.', { align: 'justify', width: contentWidth - 30 });
+
+    yPos += 55;
+
+    // Second paragraph
+    doc.fontSize(12)
+       .font('Times-Roman')
+       .text('The undersigned has certified that after a reasonable inquiry, I have verified the authenticity of barangay residency showing that the applicant has been residing in the barangay for at least six (6) months prior to the application of this Affidavit of Residency.', indentX, yPos, { 
+         align: 'justify', 
+         width: contentWidth - 30 
+       });
+
+    yPos += 55;
+
+    // Third paragraph with purpose
+    const purpose = data.purpose ? data.purpose.toUpperCase() : 'SENIOR ID PURPOSE';
+    
+    doc.fontSize(12)
+       .font('Times-Roman')
+       .text('This certification is issued upon the request of the above-named person as a supporting document for ', indentX, yPos, { 
+         continued: true,
+         align: 'justify', 
+         width: contentWidth - 30 
+       })
+       .font('Times-Bold')
+       .text(purpose, { underline: true, continued: true })
+       .font('Times-Roman')
+       .text('.', { align: 'justify', width: contentWidth - 30 });
+
     yPos += 50;
 
-    doc.fontSize(12).font('Times-Bold').text('HON.', 50, yPos);
-    doc.rect(100, yPos - 5, 200, 20).stroke();
-    doc.fontSize(12).text('Kagawad, Officer-On-Duty', 50, yPos + 25);
+    // Issued date
+    doc.fontSize(12)
+       .font('Times-Roman')
+       .text('Issued this ', contentMargin, yPos, { continued: true })
+       .font('Times-Bold')
+       .text(getDayOfMonth().toString(), { underline: true, continued: true })
+       .font('Times-Roman')
+       .text(' day of ', { continued: true })
+       .font('Times-Bold')
+       .text(getMonthYear(), { underline: true, continued: true })
+       .font('Times-Roman')
+       .text(' at Barangay Kalusugan, District IV, Quezon City.');
 
-    // Right side signature
-    doc.fontSize(10).text('(Applicant Right Thumb Mark)', 350, yPos - 10);
-    doc.rect(350, yPos, 150, 50).stroke();
-    doc.fontSize(11).font('Times-Bold').text('Received by:', 350, yPos + 60);
-    doc.rect(450, yPos + 60, 100, 15).stroke();
-    doc.fontSize(11).font('Times-Bold').text('Date:', 350, yPos + 85);
-    doc.rect(400, yPos + 85, 150, 15).stroke();
+    yPos += 30;
 
-    // Punong Barangay signature
-    yPos += 120;
-    doc.fontSize(13).font('Times-Bold').text(officialsMap[1]?.name || 'HON. ROCKY DELA CRUZ RABANAL', 0, yPos, { align: 'center' });
-    doc.fontSize(12).font('Times-Bold').text('Punong Barangay', 0, yPos + 20, { align: 'center' });
+    // ===== TWO COLUMN LAYOUT =====
+    const leftColX = contentMargin;
+    const rightColX = PAGE_WIDTH / 2 + 20;
+    const colWidth = (PAGE_WIDTH - contentMargin - MARGIN - 40) / 2;
 
-    // Footer with officials
-    yPos += 60;
-    doc.moveTo(50, yPos).lineTo(562, yPos).stroke();
-    yPos += 10;
+    // LEFT COLUMN
+    let leftY = yPos;
 
-    const footerText = 'Not Valid Without Official Barangay Seal';
-    doc.fontSize(10).font('Times-Bold').text(footerText, 0, yPos, { align: 'right' });
+    // Photo and Thumbmark boxes
+    const boxSize = 100;
+    const photoX = leftColX;
+    const thumbX = leftColX + boxSize + 30;
+
+    // Photo box
+    doc.rect(photoX, leftY, boxSize, boxSize)
+       .strokeColor('#60A5FA')
+       .lineWidth(2)
+       .stroke();
+    
+    doc.fontSize(7)
+       .fillColor('#000000')
+       .font('Times-Bold')
+       .text('APPLICANT PHOTO', photoX, leftY + boxSize + 5, { width: boxSize, align: 'center' });
+
+    // Thumbmark box
+    doc.rect(thumbX, leftY, boxSize, boxSize)
+       .strokeColor('#60A5FA')
+       .lineWidth(2)
+       .stroke();
+    
+    doc.fontSize(7)
+       .font('Times-Bold')
+       .text('APPLICANT THUMBMARK', thumbX, leftY + boxSize + 5, { width: boxSize, align: 'center' });
+
+    leftY += boxSize + 25;
+
+    // Issuance details
+    doc.fontSize(12)
+       .font('Times-Roman')
+       .text('Issued At: ', leftColX, leftY, { continued: true })
+       .font('Times-Bold')
+       .text('Barangay Kalusugan Hall', { underline: true });
+
+    leftY += 18;
+
+    doc.fontSize(12)
+       .font('Times-Roman')
+       .text('Issued On: ', leftColX, leftY, { continued: true })
+       .font('Times-Bold')
+       .text(getCurrentDate(), { underline: true });
+
+    leftY += 18;
+
+    doc.fontSize(12)
+       .font('Times-Roman')
+       .text('Valid Until: ', leftColX, leftY, { continued: true })
+       .font('Times-Bold')
+       .text(getCurrentDate() + ' (6 months)', { underline: true });
+
+    leftY += 25;
+
+    // Notes
+    doc.fontSize(9)
+       .font('Times-Roman')
+       .text('• This certification is not valid without Original Barangay Dry Seal, Barangay Chairman Signature / Stamp.', leftColX, leftY, { width: colWidth });
+
+    leftY += 20;
+
+    doc.fontSize(9)
+       .text('• Officials and applicants who will submit false certification or documents shall be held liable for administrative / criminal liabilities.', leftColX, leftY, { width: colWidth });
+
+    // RIGHT COLUMN
+    let rightY = yPos;
+
+    // Applicant signature line
+    doc.moveTo(rightColX, rightY + 40)
+       .lineTo(rightColX + colWidth - 20, rightY + 40)
+       .lineWidth(2)
+       .stroke();
+
+    doc.fontSize(10)
+       .font('Times-Roman')
+       .text("Applicant's Signature", rightColX, rightY + 45, { width: colWidth - 20, align: 'center' });
+
+    rightY += 70;
+
+    // Official signature line
+    doc.moveTo(rightColX, rightY + 40)
+       .lineTo(rightColX + colWidth - 20, rightY + 40)
+       .lineWidth(2)
+       .stroke();
+
+    rightY += 48;
+
+    doc.fontSize(12)
+       .font('Times-Bold')
+       .fillColor('#000000')
+       .text(officialsMap[1]?.name || 'HON. ROCKY DC. RABANAL', rightColX, rightY, { width: colWidth - 20, align: 'center' });
+
+    rightY += 16;
+
+    doc.fontSize(11)
+       .font('Times-Roman')
+       .text('Punong Barangay', rightColX, rightY, { width: colWidth - 20, align: 'center' });
+
+    rightY += 30;
+
+    // Watermark seal
+    try {
+      const sealPath = path.join(__dirname, '../public/images/kalusugan.png');
+      if (fs.existsSync(sealPath)) {
+        doc.save();
+        doc.opacity(0.3);
+        const sealSize = 80;
+        const sealX = rightColX + (colWidth - sealSize) / 2 - 10;
+        doc.image(sealPath, sealX, rightY, { 
+          width: sealSize, 
+          height: sealSize 
+        });
+        doc.restore();
+      }
+    } catch (error) {
+      console.warn('Failed to load watermark seal:', error);
+    }
+
+    rightY += 90;
+
+    // Footer info
+    doc.fontSize(9)
+       .fillColor('#000000')
+       .font('Times-Roman')
+       .text('Prepared by: ', rightColX, rightY, { continued: true })
+       .font('Times-Bold')
+       .text(data.prepared_by || 'Analyn Bose', { underline: true });
+
+    rightY += 14;
+
+    doc.fontSize(9)
+       .font('Times-Roman')
+       .text('Reference Number: ', rightColX, rightY, { continued: true })
+       .font('Times-Bold')
+       .text(data.reference_number || 'UC 001-25', { underline: true });
+
+    rightY += 14;
+
+    doc.fontSize(9)
+       .font('Times-Roman')
+       .text('Document File: ', rightColX, rightY, { continued: true })
+       .font('Times-Bold')
+       .text(data.document_file || 'UC 2025-01', { underline: true });
+
+    rightY += 20;
+
+    doc.fontSize(7)
+       .font('Times-Bold')
+       .text('Not Valid Without Official Notarial Seal', rightColX, rightY, { width: colWidth - 20, align: 'right' });
+
+    // ===== OFFICIALS DIRECTORY (Bottom) =====
+    yPos = PAGE_HEIGHT - 115;
+
+    // Top border line
+    doc.strokeColor('#000000')
+       .lineWidth(2)
+       .moveTo(MARGIN, yPos)
+       .lineTo(PAGE_WIDTH - MARGIN, yPos)
+       .stroke();
+
+    yPos += 8;
+
+    // Officials grid (4 columns, 3 rows)
+    const officials = [
+      { name: 'HON.ROCKY DC. RABANAL', position: 'Punong Barangay' },
+      { name: 'Kgd. Roderick M. Hara', position: 'Committee On Livelihood Cooperative, Industry, And Senior Citizens Affairs' },
+      { name: 'Kgd. Christopher C. Serrano', position: 'Committee On Drug Abuse, Peace And Order, Public Welfare And Safety' },
+      { name: 'Kgd. Margaret Lyra Maruzzo', position: 'Committee on Health, Education, Gender and Development, And Family Affairs' },
+      { name: 'Kgd. Ferdison D. Barbon', position: 'Committee On Ethics and Good Government, Human Rights Advocacy And Justice' },
+      { name: 'Kgd. Elissa R. Payumo', position: 'Committee On Infrastructure, Urban Poor, Public Service, Transportation, And Communication' },
+      { name: 'Kgd. Robin C. Porlaje', position: 'Committee On Appropriations, Budget Finance, Ways And Means' },
+      { name: 'Kgd. Reynaldo SJ. Seva', position: 'Committee On Sanitation And Beautification, Waste Management, And Environmental' },
+      { name: 'Corazon L. Prado', position: 'Secretary' },
+      { name: 'Fritzie F. Ulpindo', position: 'Treasurer' },
+      { name: 'Elmer Z. Pinca', position: 'BPSO Ex-O' },
+      { name: 'John Vincent D. Aliado', position: 'SK Chairman' }
+    ];
+
+    const numCols = 4;
+    const officialColWidth = CONTENT_WIDTH / numCols;
+    let officialIndex = 0;
+
+    for (let row = 0; row < 3; row++) {
+      for (let col = 0; col < numCols; col++) {
+        if (officialIndex < officials.length) {
+          const official = officials[officialIndex];
+          const xOffset = MARGIN + (col * officialColWidth);
+          const yOffset = yPos + (row * 30);
+
+          doc.fontSize(7)
+             .fillColor('#2563EB')
+             .font('Times-Bold')
+             .text(official.name, xOffset, yOffset, { width: officialColWidth - 8 });
+
+          doc.fontSize(6)
+             .fillColor('#000000')
+             .font('Times-Roman')
+             .text(official.position, xOffset, yOffset + 9, { width: officialColWidth - 8 });
+
+          officialIndex++;
+        }
+      }
+    }
 
     // End PDF
     doc.end();
 
   } catch (error) {
-    console.error('Residency Certificate PDF generation error:', error);
+    console.error('Certificate of Residency PDF generation error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to generate PDF'
@@ -1735,11 +2714,29 @@ router.post('/kasambahay-certificate/generate-pdf', optionalAuth, async (req, re
   try {
     const data = req.body;
 
+    // Check for 6-month restriction
+    const residentName = data.name || '';
+    if (residentName) {
+      const recentCertificate = await CertificateLog.checkRecentCertificate(residentName, 'Certificate of Employment (Kasambahay)', 6);
+      if (recentCertificate) {
+        const lastDate = new Date(recentCertificate.created_at);
+        const now = new Date();
+        const diffTime = Math.abs(now - lastDate);
+        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        const daysUntilEligible = 180 - diffDays;
+
+        return res.status(400).json({
+          success: false,
+          message: `A Certificate of Employment (Kasambahay) was already issued to ${residentName} on ${lastDate.toLocaleDateString()}. Residents can only request one certificate of this type every 6 months. Please wait ${daysUntilEligible} more days before requesting again.`
+        });
+      }
+    }
+
     // Log the certificate generation
     try {
       await CertificateLog.create({
         resident_id: data.resident_id || null,
-        resident_name: data.name || 'Unknown',
+        resident_name: residentName || 'Unknown',
         resident_address: data.address || 'Unknown',
         certificate_type: 'Certificate of Employment (Kasambahay)',
         purpose: data.purpose || 'Unknown',

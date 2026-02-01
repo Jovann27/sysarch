@@ -91,7 +91,7 @@ export default function LoginSystem({ onLogin }) {
       <div className="bg-white rounded-2xl shadow-lg p-12 w-full max-w-md">
         {/* Logo */}
         <div className="flex justify-center mb-8">
-          <div className="w-20 h-20 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center shadow-md">
+          <div className="w-20 h-20 rounded-full flex items-center justify-center shadow-md">
             <div className="text-white text-2xl font-bold">
               <img src={Logo} alt="Logo" />
             </div>
@@ -100,7 +100,7 @@ export default function LoginSystem({ onLogin }) {
 
         {/* Welcome Text */}
         <h1 className="text-2xl font-bold text-center mb-8 text-gray-900">
-          Welcome To alusugan.
+          Welcome To Kalusugan.
         </h1>
 
         {/* Error Message */}

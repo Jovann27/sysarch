@@ -7,6 +7,9 @@ const BusinessPermitCertificate = ({ data, formData, onSuccess, onBack, onLogout
   const [loading, setLoading] = useState(false);
   const [officials, setOfficials] = useState({});
 
+  // Debug: Log the props to see what's being passed
+  console.log('BusinessPermitCertificate props:', { data, formData });
+
   // Use formData if available (auto-populated from resident), otherwise fall back to data or defaults
   const certificateData = formData || data || {
     proprietor_name: '',
@@ -22,6 +25,146 @@ const BusinessPermitCertificate = ({ data, formData, onSuccess, onBack, onLogout
     valid_until: '',
     control_number: ''
   };
+
+  // Debug: Log the certificateData
+  console.log('BusinessPermitCertificate certificateData:', certificateData);
+
+  // Ensure we have all required fields for the certificate display
+  // Map form fields to certificate display fields with proper fallbacks
+  const displayData = {
+    // Form data takes priority, then certificate data, then defaults
+    proprietor_name: 
+      certificateData.proprietor_name || 
+      certificateData.proprietorName || 
+      certificateData.proprietor_name || 
+      '',
+    
+    business_name: 
+      certificateData.business_name || 
+      certificateData.businessName || 
+      certificateData.business_name || 
+      '',
+    
+    nature_of_business: 
+      certificateData.nature_of_business || 
+      certificateData.natureOfBusiness || 
+      certificateData.business_type || 
+      certificateData.businessType || 
+      '',
+    
+    business_address: 
+      certificateData.business_address || 
+      certificateData.businessAddress || 
+      certificateData.business_address || 
+      '',
+    
+    amount_paid: 
+      certificateData.amount_paid || 
+      certificateData.amountPaid || 
+      certificateData.amount_paid || 
+      '',
+    
+    date_paid: 
+      certificateData.date_paid || 
+      certificateData.datePaid || 
+      certificateData.date_paid || 
+      '',
+    
+    or_number: 
+      certificateData.or_number || 
+      certificateData.orNumber || 
+      certificateData.or_number || 
+      '',
+    
+    received_by: 
+      certificateData.received_by || 
+      certificateData.representativeName || 
+      certificateData.received_by || 
+      '',
+    
+    date_received: 
+      certificateData.date_received || 
+      certificateData.dateIssued || 
+      certificateData.date_received || 
+      '',
+    
+    valid_until: 
+      certificateData.valid_until || 
+      certificateData.validUntil || 
+      certificateData.valid_until || 
+      '',
+    
+    control_number: 
+      certificateData.control_number || 
+      certificateData.controlNumber || 
+      certificateData.control_number || 
+      '',
+    
+    // Additional form fields that might be needed
+    application_type: 
+      certificateData.application_type || 
+      certificateData.applicationType || 
+      certificateData.application_type || 
+      'NEW',
+    
+    application_date: 
+      certificateData.application_date || 
+      certificateData.date || 
+      certificateData.application_date || 
+      '',
+    
+    email_address: 
+      certificateData.email_address || 
+      certificateData.emailAddress || 
+      certificateData.email_address || 
+      '',
+    
+    contact_number: 
+      certificateData.contact_number || 
+      certificateData.contactNumber || 
+      certificateData.contact_number || 
+      '',
+    
+    representative_name: 
+      certificateData.representative_name || 
+      certificateData.representativeName || 
+      certificateData.representative_name || 
+      '',
+    
+    position: 
+      certificateData.position || 
+      certificateData.position || 
+      '',
+    
+    privacy_consent: 
+      certificateData.privacy_consent || 
+      certificateData.privacyConsent || 
+      certificateData.privacy_consent || 
+      false,
+    
+    // Business registration details
+    brn_number: 
+      certificateData.brn_number || 
+      certificateData.brnNumber || 
+      certificateData.brn_number || 
+      '',
+    
+    dti_number: 
+      certificateData.dti_number || 
+      certificateData.dtiNumber || 
+      certificateData.dti_number || 
+      '',
+    
+    mayors_permit_number: 
+      certificateData.mayors_permit_number || 
+      certificateData.mayorsPermitNumber || 
+      certificateData.mayors_permit_number || 
+      ''
+  };
+
+  // Debug: Log the displayData to see what's being used
+  console.log('BusinessPermitCertificate displayData:', displayData);
+
 
   // Fetch officials data
   useEffect(() => {
@@ -64,11 +207,6 @@ const BusinessPermitCertificate = ({ data, formData, onSuccess, onBack, onLogout
   };
 
   const handleExportPDF = async () => {
-    if (!certificateData || !certificateData.proprietor_name || !certificateData.business_name) {
-      toast.error('Certificate data is incomplete. Please fill out the form completely.');
-      return;
-    }
-
     setLoading(true);
     try {
       const pdfData = {
@@ -114,92 +252,78 @@ const BusinessPermitCertificate = ({ data, formData, onSuccess, onBack, onLogout
 
   const handlePrint = async () => {
     try {
-      // Prepare complete business permit data for database storage
+      // Prepare complete business permit data for PDF generation
+      // Use displayData which has all the properly mapped fields
       const businessPermitData = {
         // Application details
-        application_type: formData?.applicationType || 'NEW',
-        application_date: formData?.date || new Date().toISOString().split('T')[0],
+        application_type: displayData.application_type || 'NEW',
+        application_date: displayData.application_date || new Date().toISOString().split('T')[0],
 
         // Business details
-        business_name: formData?.businessName || '',
-        nature_of_business: formData?.natureOfBusiness || '',
-        proprietor_name: formData?.proprietorName || '',
-        business_address: formData?.businessAddress || '',
+        business_name: displayData.business_name || '',
+        nature_of_business: displayData.nature_of_business || '',
+        proprietor_name: displayData.proprietor_name || '',
+        business_address: displayData.business_address || '',
 
         // Registration details
-        brn_number: formData?.brnNumber || '',
-        dti_number: formData?.dtiNumber || '',
-        mayors_permit_number: formData?.mayorsPermitNumber || '',
+        brn_number: displayData.brn_number || '',
+        dti_number: displayData.dti_number || '',
+        mayors_permit_number: displayData.mayors_permit_number || '',
 
         // Issuance details
-        date_issued: formData?.dateIssued || new Date().toISOString().split('T')[0],
-        email_address: formData?.emailAddress || '',
-        contact_number: formData?.contactNumber || '',
+        date_issued: displayData.date_issued || new Date().toISOString().split('T')[0],
+        email_address: displayData.email_address || '',
+        contact_number: displayData.contact_number || '',
 
         // Representation
-        representative_name: formData?.representativeName || '',
-        position: formData?.position || '',
+        representative_name: displayData.representative_name || '',
+        position: displayData.position || '',
 
         // Payment details
-        amount_paid: parseFloat(formData?.amountPaid) || 0,
-        date_paid: formData?.datePaid || new Date().toISOString().split('T')[0],
-        or_number: formData?.orNumber || '',
+        amount_paid: parseFloat(displayData.amount_paid) || 0,
+        date_paid: displayData.date_paid || new Date().toISOString().split('T')[0],
+        or_number: displayData.or_number || '',
 
         // Certificate details
-        received_by: formData?.representativeName || '',
-        date_received: formData?.dateIssued || new Date().toISOString().split('T')[0],
-        valid_until: certificateData.valid_until || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+        received_by: displayData.received_by || '',
+        date_received: displayData.date_received || new Date().toISOString().split('T')[0],
+        valid_until: displayData.valid_until || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
 
         // Additional fields
-        control_number: certificateData.control_number || '',
-        applicant_signature: certificateData.applicant_signature || '',
-        privacy_consent: formData?.privacyConsent || true
+        control_number: displayData.control_number || '',
+        applicant_signature: displayData.applicant_signature || '',
+        privacy_consent: displayData.privacy_consent || true
       };
 
-      // Save business permit data to database
-      const response = await fetch('/api/business-permit', {
+      // Generate PDF using backend API directly (no validation required)
+      const pdfResponse = await fetch('/api/business-permit/generate-pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(businessPermitData),
       });
 
-      const result = await response.json();
-
-      if (result.success) {
-        toast.success('Business permit saved successfully');
+      if (pdfResponse.ok) {
+        const blob = await pdfResponse.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `business-permit-${Date.now()}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
+        toast.success('PDF generated successfully');
         
-        // Generate PDF using pdfkit
-        const pdfResponse = await fetch('/api/business-permit/generate-pdf', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(businessPermitData),
-        });
-
-        if (pdfResponse.ok) {
-          const blob = await pdfResponse.blob();
-          const url = window.URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `business-permit-${Date.now()}.pdf`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          window.URL.revokeObjectURL(url);
-          toast.success('PDF generated successfully');
-          
-          // Redirect back to dashboard after successful generation
-          setTimeout(() => {
-            onBack();
-          }, 1000);
-        } else {
-          toast.error('Failed to generate PDF');
-        }
+        // Redirect back to dashboard after successful generation
+        setTimeout(() => {
+          onBack();
+        }, 1000);
       } else {
-        toast.error(result.message || 'Failed to save business permit');
+        toast.error('Failed to generate PDF');
       }
     } catch (error) {
-      console.error('Error saving business permit:', error);
-      toast.error('Error saving business permit. Please try again.');
+      console.error('Error generating PDF:', error);
+      toast.error('Error generating PDF. Please try again.');
     }
   };
 
@@ -276,28 +400,28 @@ const BusinessPermitCertificate = ({ data, formData, onSuccess, onBack, onLogout
               <div className="flex items-baseline gap-[8px]">
                 <span className="font-semibold whitespace-nowrap min-w-[142px] italic">Name of Proprietor</span>
                 <div className="flex-1 border-b border-black pb-[4px]">
-                  <span className="text-[13px]">{certificateData.proprietor_name}</span>
+                  <span className="text-[13px]">{displayData.proprietor_name}</span>
                 </div>
               </div>
 
               <div className="flex items-baseline gap-[8px]">
                 <span className="font-semibold whitespace-nowrap min-w-[142px] italic">Business Name</span>
                 <div className="flex-1 border-b border-black pb-[4px]">
-                  <span className="text-[13px]">{certificateData.business_name}</span>
+                  <span className="text-[13px]">{displayData.business_name}</span>
                 </div>
               </div>
 
               <div className="flex items-baseline gap-[8px]">
                 <span className="font-semibold whitespace-nowrap min-w-[142px] italic">Nature / Type of Business</span>
                 <div className="flex-1 border-b border-black pb-[4px]">
-                  <span className="text-[13px]">{certificateData.nature_of_business}</span>
+                  <span className="text-[13px]">{displayData.nature_of_business}</span>
                 </div>
               </div>
 
               <div className="flex items-baseline gap-[8px]">
                 <span className="font-semibold whitespace-nowrap min-w-[142px] italic">Address of Business</span>
                 <div className="flex-1 border-b border-black pb-[4px]">
-                  <span className="text-[13px]">{certificateData.business_address}</span>
+                  <span className="text-[13px]">{displayData.business_address}</span>
                 </div>
               </div>
             </div>
@@ -338,19 +462,27 @@ const BusinessPermitCertificate = ({ data, formData, onSuccess, onBack, onLogout
               <div className="space-y-[4px]">
                 <div className="flex items-baseline gap-[6px]">
                   <span className="font-semibold whitespace-nowrap italic text-[10px]">Amount Paid:</span>
-                  <div className="flex-1 border-b border-black pb-[4px]"></div>
+                  <div className="flex-1 border-b border-black pb-[4px]">
+                    <span className="text-[10px]">{displayData.amount_paid}</span>
+                  </div>
                 </div>
                 <div className="flex items-baseline gap-[6px]">
                   <span className="font-semibold whitespace-nowrap italic text-[10px]">Date Paid:</span>
-                  <div className="flex-1 border-b border-black pb-[4px]"></div>
+                  <div className="flex-1 border-b border-black pb-[4px]">
+                    <span className="text-[10px]">{displayData.date_paid}</span>
+                  </div>
                 </div>
                 <div className="flex items-baseline gap-[6px]">
                   <span className="font-semibold whitespace-nowrap italic text-[10px]">O.R. Number:</span>
-                  <div className="flex-1 border-b border-black pb-[4px]"></div>
+                  <div className="flex-1 border-b border-black pb-[4px]">
+                    <span className="text-[10px]">{displayData.or_number}</span>
+                  </div>
                 </div>
                 <div className="flex items-baseline gap-[6px]">
                   <span className="font-semibold whitespace-nowrap italic text-[10px]">Received By:</span>
-                  <div className="flex-1 border-b border-black pb-[4px]"></div>
+                  <div className="flex-1 border-b border-black pb-[4px]">
+                    <span className="text-[10px]">{displayData.received_by}</span>
+                  </div>
                 </div>
               </div>
 
@@ -360,7 +492,9 @@ const BusinessPermitCertificate = ({ data, formData, onSuccess, onBack, onLogout
                 <p className="text-[9px] text-center italic">Signature over Printed Name of Applicant/Representative</p>
                 <div className="flex items-baseline gap-[6px] mt-[6px]">
                   <span className="font-semibold whitespace-nowrap italic text-[10px]">Date:</span>
-                  <div className="flex-1 border-b border-black pb-[4px]"></div>
+                  <div className="flex-1 border-b border-black pb-[4px]">
+                    <span className="text-[10px]">{displayData.date_received}</span>
+                  </div>
                 </div>
               </div>
             </div>

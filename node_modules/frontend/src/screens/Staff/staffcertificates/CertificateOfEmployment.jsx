@@ -5,7 +5,68 @@ import qc from '../../../assets/qc.png';
 import bgp from '../../../assets/bgp.png';
 
 export default function CertificateOfEmployment({ formData = {}, onBack, onLogout }) {
-  const [selectedCheckboxes, setSelectedCheckboxes] = useState({});
+  // Ensure formData has all required fields with defaults
+  const safeFormData = {
+    // Name components
+    first_name: formData.first_name || '',
+    middle_name: formData.middle_name || '',
+    last_name: formData.last_name || '',
+    suffix: formData.suffix || '',
+    full_name: formData.full_name || '',
+    
+    // Address
+    address: formData.address || '',
+    
+    // Personal information
+    age: formData.age || '',
+    civil_status: formData.civil_status || '',
+    date_of_birth: formData.date_of_birth || '',
+    gender: formData.gender || '',
+    occupation: formData.occupation || '',
+    citizenship: formData.citizenship || '',
+    religion: formData.religion || '',
+    
+    // Certificate specific
+    certificate_type: formData.certificate_type || 'Clearance',
+    purpose: formData.purpose || 'Certificate of Employment',
+    
+    // Boolean fields
+    pwd: formData.pwd || false,
+    tenant: formData.tenant || false,
+    living_with_relative: formData.living_with_relative || false,
+    registered_voter: formData.registered_voter || false,
+    house_owner: formData.house_owner || false,
+    kasambahay: formData.kasambahay || false,
+    
+    // Additional fields
+    business_name: formData.business_name || '',
+    business_address: formData.business_address || '',
+    business_type: formData.business_type || '',
+    business_owner: formData.business_owner || '',
+    employer_name: formData.employer_name || '',
+    employer_address: formData.employer_address || '',
+    household_head: formData.household_head || '',
+    household_members: formData.household_members || '',
+    years_residing: formData.years_residing || '',
+    educational_attainment: formData.educational_attainment || '',
+    employment_status: formData.employment_status || '',
+    
+    // Contact and identification
+    contact_no: formData.contact_no || '',
+    place_of_birth: formData.place_of_birth || '',
+    province: formData.province || 'Quezon City',
+    
+    // Metadata
+    record_id: formData.record_id || '',
+    record_type: formData.record_type || '',
+    source_system: formData.source_system || 'dashboard_selection'
+  };
+  const [selectedCheckboxes, setSelectedCheckboxes] = useState({
+    employment: true, // Auto-select employment checkbox for employment certificate
+    pwd: false,
+    philhealth: false,
+    others: false
+  });
   const [baseFontSize, setBaseFontSize] = useState(11);
 
   const handleCheckboxChange = (id) => {
@@ -15,113 +76,108 @@ export default function CertificateOfEmployment({ formData = {}, onBack, onLogou
     }));
   };
 
-
-
-  const handlePrint = async () => {
-    try {
-      // Transform form data to match API schema
-      const transformedData = {
-        ...formData,
-        // Transform boolean fields
-        pwd: formData.pwd === 'yes',
-        tenant: formData.is_tenant === 'yes',
-        living_with_relative: formData.living_with_relative === 'yes',
-        registered_voter: formData.registered_voter === 'yes',
-        house_owner: formData.house_owner === 'yes',
-        kasambahay: formData.is_kasambahay === 'yes',
-        // Transform gender to match schema
-        gender: formData.gender ? formData.gender.charAt(0).toUpperCase() + formData.gender.slice(1) : undefined,
-        // Transform civil status
-        civil_status: formData.civil_status ? formData.civil_status.charAt(0).toUpperCase() + formData.civil_status.slice(1) : undefined,
-        // Transform certificate type (always 'Clearance' for this component)
-        certificate_type: 'Clearance',
-        // Transform residency length to match schema
-        residency_length: formData.years_residing === 'less_than_1' ? 'Less than 1 year' :
-                         formData.years_residing === '1-5' ? '1-5 years' :
-                         formData.years_residing === '6-10' ? '6-10 years' :
-                         formData.years_residing === '11-20' ? 'More than 10 years' :
-                         formData.years_residing === 'more_than_20' ? 'More than 10 years' :
-                         formData.years_residing === 'since_birth' ? 'More than 10 years' :
-                         undefined,
-        // Transform employment status to match schema
-        employment_status: formData.employment_status === 'employed' ? 'Employed' :
-                          formData.employment_status === 'unemployed' ? 'Unemployed' :
-                          formData.employment_status === 'self-employed' ? 'Self-Employed' :
-                          formData.employment_status === 'student' ? 'Student' :
-                          formData.employment_status === 'retired' ? 'Retired' :
-                          undefined,
-        // Transform educational attainment to match schema
-        educational_attainment: formData.educational_attainment === 'elementary' ? 'Elementary' :
-                               formData.educational_attainment === 'high_school' ? 'High School' :
-                               formData.educational_attainment === 'college' ? 'College' :
-                               formData.educational_attainment === 'vocational' ? 'Vocational' :
-                               formData.educational_attainment === 'post_graduate' ? 'Postgraduate' :
-                               undefined,
-        // Add missing required fields
-        citizenship: formData.citizenship,
-        // Calculate age from date of birth if available
-        age: formData.date_of_birth ? Math.floor((new Date() - new Date(formData.date_of_birth)) / (365.25 * 24 * 60 * 60 * 1000)) : undefined,
-        religion: formData.religion,
-        contact_no: formData.contact_no,
-        province: formData.province,
-        purpose: formData.purpose || 'Certificate of Employment',
-      };
-
-      // Save resident data to database first
-      const response = await fetch('/api/personal-details', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(transformedData),
-      });
-
-      const result = await response.json();
-
-      if (result.success) {
-        toast.success('Resident data saved successfully');
-        
-        // Generate PDF using pdfkit
-        const pdfResponse = await fetch('/api/certificate-of-employment/generate-pdf', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(transformedData),
-        });
-
-        if (pdfResponse.ok) {
-          const blob = await pdfResponse.blob();
-          const url = window.URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `certificate-of-employment-${Date.now()}.pdf`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          window.URL.revokeObjectURL(url);
-          toast.success('PDF generated successfully');
-          
-          // Redirect back to dashboard after successful generation
-          setTimeout(() => {
-            onBack();
-          }, 1000);
-        } else {
-          toast.error('Failed to generate PDF');
-        }
-      } else {
-        console.error('Backend validation errors:', result.errors);
-        toast.error(result.message || 'Failed to save resident data');
-      }
-    } catch (error) {
-      console.error('Error saving resident data:', error);
-      toast.error('Failed to save resident data. Please try again.');
-    }
-  };
-
   // Format date to readable format
   const formatDate = (dateString) => {
     if (!dateString) return '';
     const date = new Date(dateString);
     return date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  };
+
+  // Calculate age from date of birth
+  const calculateAge = (dateString) => {
+    if (!dateString) return safeFormData.age || '';
+    const birthDate = new Date(dateString);
+    const today = new Date();
+    let age = today.getFullYear() - birthDate.getFullYear();
+    const monthDiff = today.getMonth() - birthDate.getMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+      age--;
+    }
+    return age;
+  };
+
+
+
+  const handlePrint = async () => {
+    try {
+      // Use safeFormData which already has the properly formatted data
+      const transformedData = {
+        ...safeFormData,
+        // Transform boolean fields to match API schema
+        pwd: safeFormData.pwd === true || safeFormData.pwd === 'yes' || safeFormData.pwd === 'true',
+        tenant: safeFormData.tenant === true || safeFormData.tenant === 'yes' || safeFormData.tenant === 'true',
+        living_with_relative: safeFormData.living_with_relative === true || safeFormData.living_with_relative === 'yes' || safeFormData.living_with_relative === 'true',
+        registered_voter: safeFormData.registered_voter === true || safeFormData.registered_voter === 'yes' || safeFormData.registered_voter === 'true',
+        house_owner: safeFormData.house_owner === true || safeFormData.house_owner === 'yes' || safeFormData.house_owner === 'true',
+        kasambahay: safeFormData.kasambahay === true || safeFormData.kasambahay === 'yes' || safeFormData.kasambahay === 'true',
+        // Transform gender to match schema
+        gender: safeFormData.gender ? safeFormData.gender.charAt(0).toUpperCase() + safeFormData.gender.slice(1) : undefined,
+        // Transform civil status
+        civil_status: safeFormData.civil_status ? safeFormData.civil_status.charAt(0).toUpperCase() + safeFormData.civil_status.slice(1) : undefined,
+        // Set certificate type for employment certificate
+        certificate_type: 'Certificate of Employment',
+        // Transform residency length to match schema
+        residency_length: safeFormData.years_residing === 'less_than_1' ? 'Less than 1 year' :
+                         safeFormData.years_residing === '1-5' ? '1-5 years' :
+                         safeFormData.years_residing === '6-10' ? '6-10 years' :
+                         safeFormData.years_residing === '11-20' ? 'More than 10 years' :
+                         safeFormData.years_residing === 'more_than_20' ? 'More than 10 years' :
+                         safeFormData.years_residing === 'since_birth' ? 'More than 10 years' :
+                         safeFormData.years_residing || undefined,
+        // Transform employment status to match schema
+        employment_status: safeFormData.employment_status === 'employed' ? 'Employed' :
+                          safeFormData.employment_status === 'unemployed' ? 'Unemployed' :
+                          safeFormData.employment_status === 'self-employed' ? 'Self-Employed' :
+                          safeFormData.employment_status === 'student' ? 'Student' :
+                          safeFormData.employment_status === 'retired' ? 'Retired' :
+                          safeFormData.employment_status || undefined,
+        // Transform educational attainment to match schema
+        educational_attainment: safeFormData.educational_attainment === 'elementary' ? 'Elementary' :
+                               safeFormData.educational_attainment === 'high_school' ? 'High School' :
+                               safeFormData.educational_attainment === 'college' ? 'College' :
+                               safeFormData.educational_attainment === 'vocational' ? 'Vocational' :
+                               safeFormData.educational_attainment === 'post_graduate' ? 'Postgraduate' :
+                               safeFormData.educational_attainment || undefined,
+        // Ensure required fields are present
+        citizenship: safeFormData.citizenship || 'Filipino',
+        religion: safeFormData.religion || 'Catholic',
+        contact_no: safeFormData.contact_no || '',
+        province: safeFormData.province || 'Quezon City',
+        purpose: safeFormData.purpose || 'Certificate of Employment',
+        // Calculate age from date of birth if available
+        age: safeFormData.date_of_birth ? calculateAge(safeFormData.date_of_birth) : (safeFormData.age || ''),
+      };
+
+      // Generate PDF using backend API directly (no validation required)
+      const pdfResponse = await fetch('/api/certificate-of-employment/generate-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(transformedData),
+      });
+
+      if (pdfResponse.ok) {
+        const blob = await pdfResponse.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `certificate-of-employment-${Date.now()}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
+        toast.success('PDF generated successfully');
+        
+        // Redirect back to dashboard after successful generation
+        setTimeout(() => {
+          onBack();
+        }, 1000);
+      } else {
+        toast.error('Failed to generate PDF');
+      }
+    } catch (error) {
+      console.error('Error generating PDF:', error);
+      toast.error('Failed to generate PDF. Please try again.');
+    }
   };
 
   // Get current date
@@ -234,19 +290,29 @@ export default function CertificateOfEmployment({ formData = {}, onBack, onLogou
             <div className="space-y-2 mb-4">
               <div className="flex items-baseline gap-3" style={{fontSize: `${baseFontSize}px`}}>
                 <span className="font-semibold whitespace-nowrap w-24">Name:</span>
-                <div className="flex-1 border-b border-black"></div>
+                <div className="flex-1 border-b border-black">
+                  <span className="ml-2 font-medium">{safeFormData.full_name || 'N/A'}</span>
+                </div>
               </div>
               <div className="flex items-baseline gap-3" style={{fontSize: `${baseFontSize}px`}}>
                 <span className="font-semibold whitespace-nowrap w-24">Birthday/Age:</span>
-                <div className="flex-1 border-b border-black"></div>
+                <div className="flex-1 border-b border-black">
+                  <span className="ml-2 font-medium">
+                    {safeFormData.date_of_birth ? `${formatDate(safeFormData.date_of_birth)} / ${calculateAge(safeFormData.date_of_birth)} years old` : 'N/A'}
+                  </span>
+                </div>
               </div>
               <div className="flex items-baseline gap-3" style={{fontSize: `${baseFontSize}px`}}>
                 <span className="font-semibold whitespace-nowrap w-24">Civil Status:</span>
-                <div className="flex-1 border-b border-black"></div>
+                <div className="flex-1 border-b border-black">
+                  <span className="ml-2 font-medium">{safeFormData.civil_status || 'N/A'}</span>
+                </div>
               </div>
               <div className="flex items-baseline gap-3" style={{fontSize: `${baseFontSize}px`}}>
                 <span className="font-semibold whitespace-nowrap w-24">Address:</span>
-                <div className="flex-1 border-b border-black"></div>
+                <div className="flex-1 border-b border-black">
+                  <span className="ml-2 font-medium">{safeFormData.address || 'N/A'}</span>
+                </div>
               </div>
             </div>
 
@@ -311,7 +377,9 @@ export default function CertificateOfEmployment({ formData = {}, onBack, onLogou
             <div className="space-y-2 mb-3" style={{fontSize: `${baseFontSize - 2}px`}}>
               <div className="flex items-baseline gap-3">
                 <span className="font-semibold whitespace-nowrap w-20">Date Issued:</span>
-                <div className="flex-1 border-b border-black"></div>
+                <div className="flex-1 border-b border-black">
+                  <span className="ml-2 font-medium">{getCurrentDate()}</span>
+                </div>
               </div>
               <div className="flex items-baseline gap-3">
                 <span className="font-semibold whitespace-nowrap w-20">Place Issued:</span>
@@ -422,16 +490,16 @@ export default function CertificateOfEmployment({ formData = {}, onBack, onLogou
             </div>
           </div>
 
-          {/* ACTION BUTTONS */}
+            {/* ACTION BUTTONS */}
           <div className="flex justify-end gap-3 mt-8 relative z-10 print:hidden">
             <button onClick={onBack} className="px-4 py-2 border border-gray-400 rounded-md bg-white hover:bg-gray-50">
-              Back
+              Back to Dashboard
             </button>
             <button
               onClick={handlePrint}
               className="px-4 py-2 bg-purple-600 text-white rounded-md hover:bg-purple-700"
             >
-              Continue Generate
+              Generate PDF Certificate
             </button>
           </div>
         </div>

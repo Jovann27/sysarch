@@ -17,6 +17,7 @@ import Residency from './screens/Staff/staffcertificates/Residency';
 import BusinessPermitCertificate from './screens/Staff/staffcertificates/BusinessPermitCertificate';
 import CertificateOfIndigency from './screens/Staff/staffcertificates/CertificateOfIndigency';
 import CertificateOfEmployment from './screens/Staff/staffcertificates/CertificateOfEmployment';
+import KasambahayCertificate from './screens/Staff/staffcertificates/KasambahayCertificate';
 import DataTest from './components/DataTest';
 
 function App() {
@@ -95,11 +96,13 @@ function App() {
       case 'certificate-residency':
         return <Residency onBack={() => setCurrentView('barangay-inhabitants-list')} onLogout={handleLogout} formData={viewData} />;
       case 'certificate-business-permit':
-        return <BusinessPermitCertificate onBack={() => setCurrentView('barangay-inhabitants-list')} onLogout={handleLogout} formData={viewData} />;
+        return <BusinessPermitCertificate onBack={() => setCurrentView('barangay-inhabitants-list')} onLogout={handleLogout} data={viewData?.data} formData={viewData?.formData} />;
       case 'certificate-of-indigency':
         return <CertificateOfIndigency onBack={() => setCurrentView('barangay-inhabitants-list')} onLogout={handleLogout} formData={viewData} />;
       case 'certificate-of-employment':
         return <CertificateOfEmployment onBack={() => setCurrentView('barangay-inhabitants-list')} onLogout={handleLogout} formData={viewData} />;
+      case 'certificate-kasambahay':
+        return <KasambahayCertificate onBack={() => setCurrentView('barangay-inhabitants-list')} onLogout={handleLogout} formData={viewData} />;
       case 'data-test':
         return <DataTest formData={viewData} />;
       default:

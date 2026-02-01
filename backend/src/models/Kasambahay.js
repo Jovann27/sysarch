@@ -22,6 +22,23 @@ class Kasambahay extends BaseModel {
     return rows;
   }
 
+  async getAllRecords(limit = 50) {
+    const sql = `
+      SELECT
+        id,
+        employer_name as name,
+        employer_address as address,
+        'Kasambahay Registration' as type,
+        nature_of_work as category,
+        created_at as date_issued
+      FROM kasambahay_registration
+      ORDER BY created_at DESC
+      LIMIT ?
+    `;
+    const [rows] = await this.pool.execute(sql, [limit]);
+    return rows;
+  }
+
   async searchByEmployer(employerName, limit = 20) {
     const sql = `
       SELECT

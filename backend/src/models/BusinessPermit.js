@@ -22,6 +22,23 @@ class BusinessPermit extends BaseModel {
     return rows;
   }
 
+  async getAllRecords(limit = 50) {
+    const sql = `
+      SELECT
+        id,
+        proprietor_name,
+        business_name,
+        nature_of_business,
+        business_address,
+        created_at as date_issued
+      FROM business_permits
+      ORDER BY created_at DESC
+      LIMIT ?
+    `;
+    const [rows] = await this.pool.execute(sql, [limit]);
+    return rows;
+  }
+
   async searchByName(name, limit = 20) {
     const sql = `
       SELECT
